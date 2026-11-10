@@ -108,7 +108,7 @@ public:
 		using Arena = IntraTickThreadblindAlloc<uint32_t>::TrueLifecycleManager;
 
 	private:
-		using RawPool = IntraTickThreadblindAlloc<uint32_t>::POOL*;
+		using RawPool = IntraTickThreadblindAlloc<uint32_t>::TrueLifecycleManager*;
 		using Cells = std::vector<CellType, Alloc_Cells>;
 		using InvertInd = std::vector<IndexType, Alloc_Ind>;
 		using MaybeTable = FMaybeTable;

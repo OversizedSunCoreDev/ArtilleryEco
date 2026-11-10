@@ -17,6 +17,8 @@ THIRD_PARTY_INCLUDES_START
 THIRD_PARTY_INCLUDES_END
 #include "Containers/CircularQueue.h"
 
+class FCablingInputSource;
+
 //why do it this way?
 //well, unfortunately, input in UE runs through the event loop.
 //at high sample rates, this can blow the event loop to hell, 
@@ -30,7 +32,7 @@ public:
 	static constexpr uint64_t BlankKeyboard = ((((1000ULL << 11 | 1000ULL) << 11 | 1000ULL) << 11 | 1000ULL) << 20);
 	using FlickBuffer = TSimpleInputRing<90>;
 	
-	FCabling();
+	explicit FCabling(FCablingInputSource* InInputSource = nullptr);
 	virtual ~FCabling() override;
 
 	virtual bool Init() override;
@@ -60,5 +62,7 @@ public:
 	bool MousePrimed = false;
 
 private:
+	FCablingInputSource* InputSource = nullptr;
+	HRESULT CreateInput(IGameInput** Input);
 	void Cleanup();
 };

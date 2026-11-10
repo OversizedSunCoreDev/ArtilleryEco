@@ -14,7 +14,7 @@ struct ARTILLERYRUNTIME_API FAttributeMap
 {
 	GENERATED_BODY()
 	
-	AttrMapPtr MyAttributes;
+	// AttrMapPtr MyAttributes;
 	FSkeletonKey ParentKey;
 	UArtilleryDispatch* MyDispatch = nullptr;
 	
@@ -28,45 +28,34 @@ struct ARTILLERYRUNTIME_API FAttributeMap
 	{
 	}
 
-	FAttributeMap(FSkeletonKey ParentKeyIn, UArtilleryDispatch* MyDispatchIn, TMap<AttribKey, double> DefaultAttributesIn)
+	FAttributeMap(FSkeletonKey ParentKeyIn, UArtilleryDispatch* MyDispatchIn, const TMap<AttribKey, double>& DefaultAttributesIn)
 	{
 		Initialize(ParentKeyIn, MyDispatchIn, DefaultAttributesIn);
 	}
 
-	void Initialize(FSkeletonKey ParentKeyIn, UArtilleryDispatch* MyDispatchIn, TMap<AttribKey, double> DefaultAttributesIn)
+	void Initialize(FSkeletonKey ParentKeyIn, UArtilleryDispatch* MyDispatchIn, const TMap<AttribKey, double>& DefaultAttributesIn)
 	{
 		ParentKey = ParentKeyIn;
 
 		MyDispatch = MyDispatchIn;
 		MyDispatchWeak = MyDispatchIn;
 
-		MyAttributes = MakeShareable(new AttributeMap());
-		
-		//TODO: swap this to loading values from a data table, and REMOVE this fallback.
-		//If we want defaults, those defaults should ALSO live in a data table, that way when a defaulting bug screws us
-		//maybe we can fix it without going through a full cert using a data only update.
-		for(TPair<AttribKey, double> x : DefaultAttributesIn)
-		{
-			TSharedPtr<FConservedAttributeData>& NewData = MyAttributes->Add(x.Key, MakeShareable(new FConservedAttributeData));
-			NewData->SetBaseValue(x.Value);
-			NewData->SetCurrentValue(x.Value);
-		}
 
-		MyDispatch->RegisterOrAddAttributes(ParentKey, MyAttributes);
+		MyDispatch->RegisterOrAddAttributes(ParentKey, DefaultAttributesIn);
 
 		ReadyToUse = true;
 	}
 
-	void Add(TMap<AttribKey, double> DefaultAttributesIn)
+	void Add(const TMap<AttribKey, double>& DefaultAttributesIn)
 	{
-		for(TPair<AttribKey, double> x : DefaultAttributesIn)
-		{
-			TSharedPtr<FConservedAttributeData>& NewData = MyAttributes->Add(x.Key, MakeShareable(new FConservedAttributeData));
-			NewData->SetBaseValue(x.Value);
-			NewData->SetCurrentValue(x.Value);
-		}
+		// for(auto& [Key, Value] : DefaultAttributesIn)
+		// {
+		// 	TSharedPtr<FConservedAttributeData>& NewData = MyAttributes->Add(Key, MakeShareable(new FConservedAttributeData));
+		// 	NewData->SetBaseValue(Value);
+		// 	NewData->SetCurrentValue(Value);
+		// }
 
-		MyDispatch->RegisterOrAddAttributes(ParentKey, MyAttributes);
+		MyDispatch->RegisterOrAddAttributes(ParentKey, DefaultAttributesIn);
 
 		ReadyToUse = true;
 	}
@@ -74,7 +63,7 @@ struct ARTILLERYRUNTIME_API FAttributeMap
 	
 	~FAttributeMap()
 	{
-		if (MyAttributes != nullptr)
+		if (ReadyToUse)
 		{
 			if (auto MyDispatchPtr = MyDispatchWeak.Get()) 
 			{

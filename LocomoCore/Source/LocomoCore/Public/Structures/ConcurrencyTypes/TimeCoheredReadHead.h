@@ -24,7 +24,7 @@ struct FArrayGrouping
 // - No C++ synchronization guarantee is claimed here; this is a low-level, platform-specific publication surface.
 struct FTimedArray
 {
-    static constexpr uint32_t MaxWriters = 6;
+    static constexpr uint32_t MaxWriters = 4;
     // 128 ticks. At 5 GHz, this is about 25.6 ns per band.
     static constexpr uint32_t BandShift = 7;
 

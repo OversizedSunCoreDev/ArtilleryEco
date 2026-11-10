@@ -49,13 +49,10 @@ public:
 	typedef T& reference;
 	typedef const T& const_reference;
 	typedef T value_type;
-	typedef char pooled;
-	using POOL = pooled;
-	using TrueLifecycleManager = std::shared_ptr<char[]>;
-	POOL* InitialPool = nullptr; //yeah I don't trust myself at all with memory and neither should you.
+	using TrueLifecycleManager = T*;
+	TrueLifecycleManager InitialPool = nullptr; //yeah I don't trust myself at all with memory and neither should you.
 	tlsf_t UnderlyingTlsf;
 	size_t Size;
-	bool SPA; //by default, we are not a spa. we also do not have our Storage Pool Allocated
 
 	// Default constructor
 	//YOU MUST SET A SIZE. YOU MUST CALL INIT
@@ -64,7 +61,6 @@ public:
 	IntraTickThreadblindAlloc(): Size(0)
 	{
 		UnderlyingTlsf = nullptr;
-		SPA = false;
 	}
 
 	//You must either call init or have a VERY good plan.
@@ -73,11 +69,10 @@ public:
 	TrueLifecycleManager Init()
 	{
 		Size = std::max(256ull, Size);
-		InitialPool =  new char[Size];
+		InitialPool =  new T[Size];
 		memset(InitialPool, 0,   Size);//sandblast for the TLSF control structs.
 		UnderlyingTlsf = tlsf_create_with_pool( InitialPool, Size);
-		SPA = true;
-		return std::make_shared<char[]>(*InitialPool);//what. i mean it makes.... sense....
+		return InitialPool;//what. i mean it makes.... sense....
 	}
 
 	//This is verboten. This is a bad idea. This is not a good plan.
@@ -90,12 +85,11 @@ public:
 	
 	//if you MUST share a pool across allocator types, this can enable that.
 	//This doesn't act as an owner. This. does. not. act. as. an. owner.
-	IntraTickThreadblindAlloc(tlsf_t Safer, POOL* Ish, size_t Sized)
+	IntraTickThreadblindAlloc(tlsf_t Safer, TrueLifecycleManager Ish, size_t Sized)
 	{
 		UnderlyingTlsf =	Safer;
 		InitialPool =		Ish; //This doesn't act as an owner. This. does. not. act. as. an. owner.
 		Size=Sized;
-		SPA = true;
 	}
 
 	//we may be able to remove init now that we have a cloning constructor explicitly.
@@ -104,7 +98,6 @@ public:
 		InitialPool = nullptr; 
 		UnderlyingTlsf = nullptr;
 		Size = StoragePoolSize;
-		SPA = false;
 	}
 	
 	~IntraTickThreadblindAlloc()
@@ -115,13 +108,11 @@ public:
 
 	template <typename U>
 	IntraTickThreadblindAlloc<T>(IntraTickThreadblindAlloc<U>& a)
-	noexcept(std::is_nothrow_default_constructible<U>::value) : UnderlyingTlsf(a.UnderlyingTlsf), Size(a.Size),
-	SPA(false)
+	noexcept(std::is_nothrow_default_constructible<U>::value) : UnderlyingTlsf(a.UnderlyingTlsf), Size(a.Size)
 	{
 		if (a.InitialPool != nullptr)
 		{
 			InitialPool = a.InitialPool;
-			SPA = true;
 		}
 		else
 		{
@@ -131,13 +122,11 @@ public:
 	
 	// Copy constructor
 	template <class U>
-	explicit IntraTickThreadblindAlloc(const IntraTickThreadblindAlloc<U>& a) noexcept: UnderlyingTlsf(a.UnderlyingTlsf), Size(a.Size),
-		SPA(false)
+	explicit IntraTickThreadblindAlloc(const IntraTickThreadblindAlloc<U>& a) noexcept: UnderlyingTlsf(a.UnderlyingTlsf), Size(a.Size)
 	{
 		if (a.InitialPool != nullptr)
 		{
 			InitialPool = a.InitialPool;
-			SPA = true;
 		}
 		else
 		{

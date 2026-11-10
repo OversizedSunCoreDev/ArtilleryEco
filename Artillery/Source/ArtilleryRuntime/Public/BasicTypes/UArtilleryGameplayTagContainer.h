@@ -66,6 +66,7 @@ public:
 		ReferenceOnlyMode = Found == false ?
 			false : ReferenceOnly;
 		MyTags = reference;
+		ensure(MyTags);
 		ReadyToUse = true;
 	}
 

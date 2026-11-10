@@ -47,21 +47,12 @@
 // LeftTrigger,
 // RightTrigger,
 ////14
-// Followed by six virtual buttons, the last four of which are swap bits.
+// Followed by six virtual buttons
 // StickFlick
 // Right Stick Click
-// Control mode (SWAP)
-// Mouse mode (SWAP)
-// SWAP
-// SWAP
-//
+// Left Stick Click
+// Mouse mode 
 
-//SWAPS MAY BE USED TO REINTERPRET SOME OR ALL OTHER BUTTONS AND STICK DATA.
-//SWAPS GUARANTEE THAT THEY WILL BE SET OR UNSET ACROSS TWO TICKS AND REMAIN IN A STATE FOR AT LEAST TWO FRAMES
-//THIS IS NOT IMPLEMENTED YET.
-
-//SWAPS are used specifically for extremely important control state transitions that cannot be missed. this pattern allows correct reconstruction of entirely missed inputs in most cases,
-// at least sufficiently to ensure that players are in the right fundamental mode of play. 
 
 // NOTE THIS CLASS IS NOT 8 BYTES
 class FCableInputPacker : Packable8 {

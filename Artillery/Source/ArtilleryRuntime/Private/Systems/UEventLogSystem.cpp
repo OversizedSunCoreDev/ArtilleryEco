@@ -23,6 +23,8 @@ void UEventLogSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 void UEventLogSubsystem::ArtilleryTick()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(UEventLogSubsystem::ArtilleryTick)
+
 	if (MyDispatch != nullptr)
 	{
 		int32 now = UArtilleryLibrary::GetTotalsTickCount(UArtilleryDispatch::Get(GetWorld()));

@@ -10,18 +10,20 @@
 
 #include "ConservedAttribute.generated.h"
 
+static constexpr uint32 CONSERVED_ATTRIBUTE_BUFFER_SIZE = HACK_CurrentMaxRollbackTicks;
+
 /**
  * Conserved attributes record their last 128 changes.
+ * THIS IS ABOUT TO CHANGE TO TICKS
  * Currently, this is for debug purposes, but we can use it with some additional features to provide a really expressive
  * model for rollback at a SUPER granular level if needed. 
  */
-//TODO: do we need to break the GAS dependency? It's forcing a lot of unneeded stuff.
 USTRUCT(BlueprintType)
 struct ARTILLERYRUNTIME_API FConservedAttributeData
 {
 	GENERATED_BODY()
 	
-	using Buff = TFixedCircular<double, 32>;
+	using Buff = TFixedCircular<double, CONSERVED_ATTRIBUTE_BUFFER_SIZE>;
 	virtual ~FConservedAttributeData() = default;
 	Buff CurrentHistory = Buff();
 	Buff BaseHistory = Buff();
@@ -76,6 +78,15 @@ struct ARTILLERYRUNTIME_API FConservedAttributeData
 		return state.CurrentValue.Read() * rhs; // this is a double op.
 	}
 	
+	//don't call this unless you're a pool allocator.
+	void zero()
+	{
+		heads.BaseHead = 0;
+		heads.CurrentHead = 0;
+		state.CurrentValue.Write(0, 0);
+		state.BaseValue = 0;
+	}
+	
 protected:
 	
 	struct indexes
@@ -84,6 +95,7 @@ protected:
 		long long BaseHead = 0;
 	};
 	
+	//unstruct this once changes are done to save around a meg of memory for every game.
 	struct values
 	{
 		FTimedArray CurrentValue;
@@ -93,4 +105,3 @@ protected:
 	indexes heads;
 	FArrayGrouping Keys;
 };
-

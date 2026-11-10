@@ -322,9 +322,9 @@ public:
 	}
 	
 	virtual void PlayerTick(float DeltaTime) override
-	// ReSharper disable once CppRedundantEmptyDeclaration
-	//it's worth being able to SEE that we glass this.
-	{};
+	{
+		Super::PlayerTick(DeltaTime);
+	};
 	
 	/**
 	* Consumes the accumulated rotation records. Unlike the default player controller, we queue-ish our rotations

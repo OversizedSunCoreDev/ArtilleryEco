@@ -15,6 +15,8 @@ using BristleTime = long; //this will become uint32. don't bitbash this.
 using ArtilleryTime = BristleTime;
 typedef uint32_t InputStreamKey;
 
+constexpr uint8 HACK_CurrentMaxRollbackTicks = 16;
+
 struct FBoneKey;
 struct FConstellationKey;
 

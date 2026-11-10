@@ -1,4 +1,5 @@
 ﻿#include "FCablingRunner.h"
+#include "CablingTestGameInput.h"
 #include "Windows/WindowsSystemIncludes.h"
 #include <timeapi.h>
 #include <bitset>
@@ -11,7 +12,7 @@
 
 using std::bitset;
 
-FCabling::FCabling()
+FCabling::FCabling(FCablingInputSource* InInputSource) : InputSource(InInputSource)
 {
 	running = false;
 	GuessedInputCount = 0;
@@ -117,7 +118,6 @@ uint64_t FCabling::FromKeyboardAndMouseState(uint32_t keyCount, GameInputKeyStat
 		boxing.buttons.set(12, true);
 	}
 
-	boxing.buttons.set(17, /*mouse mode swap bit*/ true);//we don't do anything with this yet, but!
 	uint64_t currentRead = boxing.PackImpl();
 	//don't check events because we may set an event to indicate that we're on keeb input....
 	return currentRead;
@@ -155,10 +155,7 @@ uint64_t FCabling::FromGamePadState(GameInputGamepadState state)
 	//we'll need a little damping over these which is why they're classed as virtual.
 	boxing.buttons.set(15, (state.buttons & GameInputGamepadLeftThumbstick) != 0);
 	
-	//set the swap bit if B is pressed, allowing us a little bit of fudge if we miss an input.
-	//generally, things the run on swap bits should trigger on _release_
-	boxing.buttons.set(16, (state.buttons & GameInputGamepadB) != 0);
-	boxing.buttons.set(17, /*mouse mode swap bit*/ false);//we don't do anything with this yet, but!
+	boxing.buttons.set(16, (state.buttons & GameInputGamepadRightThumbstick) != 0);
 	// UE_LOG(
 	// LogTemp,
 	// Warning,
@@ -208,71 +205,16 @@ uint64_t FCabling::CheckGamepadState(IGameInputReading* reading)
 	return FromGamePadState(state);
 }
 
-struct SwapBitHandler
+HRESULT FCabling::CreateInput(IGameInput** Input)
 {
-	//the indexes should always be the same.
-	//we track them separately for debug purposes only.
-	
-	uint64 StateBufferC[8] = {0};
-	int64 indexC = 0;
-	uint64 StateBufferK[8] = {0};
-	int64 indexK = 0;
-	void AddController(uint64_t ControllerByValue)
-	{
-		StateBufferC[indexC] = ControllerByValue;
-		indexC = (indexC + 1) % 8;
-	}
-	
-	void AddKeyboard(uint64_t ControllerByValue)
-	{
-		StateBufferK[indexK] = ControllerByValue;
-		indexK = (indexK + 1) % 8;
-	}
-	
-	uint64_t ApplySwapBitRulesController(uint64_t ControllerByValue)
-	{
-		
-		//cur not currently used... but may need.
-		
-		auto C1 = StateBufferC[
-			(indexC + 7)  % 8
-			];
-		auto C2 = StateBufferC[
-			(indexC + 6)  % 8
-			];
-		
-		auto TC = (C1 ^ C2);
-		auto truth =  TC & 0x00000000000F0000;
-		
-		return ControllerByValue | truth; // effectively, if only one was set over the last two, we'll set next.
-	}
-
-	uint64_t ApplySwapBitRulesKeyboard(uint64_t ControllerByValue)
-	{
-		
-		//cur not currently used... but may need.
-		
-		auto K1 = StateBufferC[
-			(indexC + 7)  % 8
-			];
-		auto K2 = StateBufferC[
-			(indexC + 6)  % 8
-			];
-		
-		auto TK = (K1 ^ K2);
-		auto truth =  TK & 0x00000000000F0000;
-		
-		return ControllerByValue | truth; // effectively, if only one was set over the last two, we'll set next.
-	}
-};
-
-
+	return InputSource ? MakeCablingTestGameInput(*this, *InputSource, Input) : GameInputCreate(Input);
+}
 
 //this is based directly on the gameinput sample code.
 uint32 FCabling::Run()
 {
 	IGameInput* g_gameInput = nullptr;
-	HRESULT gameInputSpunUp = GameInputCreate(&g_gameInput);
+	HRESULT gameInputSpunUp = CreateInput(&g_gameInput);
 	IGameInputDevice* g_gamepad = nullptr;
 	IGameInputReading* reading;
 
@@ -299,7 +241,7 @@ uint32 FCabling::Run()
 	constexpr uint32_t sendHertz = Cabling::BristleconeSendHertz;
 	constexpr int sendHertzFactor = sampleHertz / sendHertz;
 	constexpr int Period = 1000000 / sampleHertz; //swap to microseconds. standardizing.
-	SwapBitHandler TwiddleForHeld;
+
 	GuessedInputCount = 0;
 
 	constexpr auto HalfStep = std::chrono::microseconds(Period / 2);
@@ -320,7 +262,7 @@ uint32 FCabling::Run()
 			//if it's been blown up or if create failed.
 			if (!g_gameInput || !SUCCEEDED(gameInputSpunUp))
 			{
-				gameInputSpunUp = GameInputCreate(&g_gameInput);
+				gameInputSpunUp = CreateInput(&g_gameInput);
 			}
 
 			IGameInputDevice* keyboard = nullptr;
@@ -359,11 +301,6 @@ uint32 FCabling::Run()
 
 				reading->Release();
 			}
-			else if (Mouse != nullptr)
-			{
-				Mouse->Release();
-				Mouse = nullptr;
-			}
 
 			//get the keeb...
 			if (g_gameInput && !Sent &&
@@ -376,12 +313,6 @@ uint32 FCabling::Run()
 
 				KeyboardCurrentRead = FromKeyboardAndMouseState(keyCount, states, mouseState.buttons, MouseXDelta,
 				                                                MouseYDelta);
-				
-			}
-			else if (keyboard != nullptr)
-			{
-				keyboard->Release();
-				keyboard = nullptr;
 			}
 			// AND get the gamepad... we need both inputs to check which has data.
 			if (g_gameInput &&
@@ -392,8 +323,7 @@ uint32 FCabling::Run()
 					reading->GetDevice(&g_gamepad);
 				}
 				GamepadCurrentRead = CheckGamepadState(reading);
-				
-				
+
 				reading->Release();
 			}
 			else if (g_gamepad != nullptr) // if gamepad read failed but a gamepad exists, we're in a failed state.
@@ -401,10 +331,6 @@ uint32 FCabling::Run()
 				g_gamepad->Release(); //release it, we'll reacquire it on the next pass.
 				g_gamepad = nullptr;
 			}
-			TwiddleForHeld.AddController(GamepadCurrentRead);
-			TwiddleForHeld.AddKeyboard(KeyboardCurrentRead);
-			GamepadCurrentRead = TwiddleForHeld.ApplySwapBitRulesController(GamepadCurrentRead);
-			KeyboardCurrentRead = TwiddleForHeld.ApplySwapBitRulesKeyboard(KeyboardCurrentRead);
 			Sent = SendNew(Sent, PriorReadingGamepad, GamepadCurrentRead);
 			Sent = SendNew(Sent, PriorReadingKeyboard, KeyboardCurrentRead);
 			if (GamepadCurrentRead != BlankGamepad)

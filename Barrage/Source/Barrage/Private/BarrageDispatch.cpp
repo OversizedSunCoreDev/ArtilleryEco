@@ -30,11 +30,17 @@ void UBarrageDispatch::Tick(float DeltaTime)
 void UBarrageDispatch::SaveState(JPH::StateRecorder& inStream) {
 	// Stubbed: FBCharacterBase::SaveState not yet ported from DeltaDelta.
 	// See PatchSalvage/rollback_integration.patch for the verbatim body.
-	UE_LOG(LogTemp, Warning, TEXT("SaveState called but FBCharacterBase save/restore not yet ported"));
+	if (ensure(JoltGameSim))
+	{
+		JoltGameSim->SaveState(inStream);
+	}
 }
 
 void UBarrageDispatch::RestoreState(JPH::StateRecorder& inStream) {
-	UE_LOG(LogTemp, Warning, TEXT("RestoreState called but FBCharacterBase save/restore not yet ported"));
+	if (ensure(JoltGameSim))
+	{
+		JoltGameSim->RestoreState(inStream);
+	}
 }
 
 bool UBarrageDispatch::RegistrationImplementation()

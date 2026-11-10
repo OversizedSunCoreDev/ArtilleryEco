@@ -25,7 +25,8 @@ UENUM(Blueprintable) enum class  E_ArtilleryIntents : uint8
 	
 	LStickClickIndex= 15,
 	RStickClickIndex= 16,
-	NoIntent = 17,
+	IsMouseLike= 17,
+	NoIntent = 18,
 };
 
 namespace Arty
@@ -67,6 +68,8 @@ namespace Arty
 		constexpr Intent StickFlick =	0b100000000000000;
 		constexpr Intent LStickClick =	0b1000000000000000;
 		constexpr Intent RStickClick =	0b10000000000000000;
+		constexpr Intent IsMouseLike =	0b100000000000000000;
+		
 
 		//GDK uses this mapping. See the buttons struct.
 		// GameInputGamepadA               = 0x00000004,
@@ -90,8 +93,9 @@ namespace Arty
 		constexpr uint8 LTriggerIndex = 12;
 		constexpr uint8 RTriggerIndex = 13;
 		constexpr uint8 StickFlickSpecialIndex = 14;
-		constexpr uint8 LStickClickIndex = 15;
-		constexpr uint8 RStickClickIndex = 16;
-		//3 unused bits follow.
+		constexpr uint8 LStickClickIndex	   = 15;
+		constexpr uint8 RStickClickIndex	   = 16;
+		constexpr uint8 IsMouseLikeIndex	   = 17;
+		//2 unused bits follow.
 	}
 }

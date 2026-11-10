@@ -25,7 +25,9 @@ struct FInputStreamDebugData
 	uint32 ProcessedThisTick;
 	uint32 PendingInputs;
 	bool IsValid;
-	FString LastRawInput;
+	FString LastRawInputAsString;
+	uint64 LastRawInputPacketValue = 0;
+
 };
 
 struct FRawInputValue

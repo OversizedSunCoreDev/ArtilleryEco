@@ -43,7 +43,6 @@ struct ARTILLERYRUNTIME_API FRelationshipMap
 		for(auto x : DefaultAttributesIn)
 		{
 			MyRelationships->Add(x.Key, MakeShareable(new FConservedAttributeKey));
-			MyRelationships->FindChecked(x.Key)->SetBaseValue(x.Value);
 			MyRelationships->FindChecked(x.Key)->SetCurrentValue(x.Value);
 		}
 

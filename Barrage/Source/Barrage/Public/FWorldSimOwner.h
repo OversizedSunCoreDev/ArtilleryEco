@@ -68,6 +68,12 @@ public:
 	virtual void IngestUpdate(FBPhysicsInput& input) = 0;
 	virtual void StepCharacter() = 0;
 	
+	
+	
+	virtual void SaveState(JPH::StateRecorder &inStream) const;
+
+	virtual void RestoreState(JPH::StateRecorder &inStream);
+
 	TSharedPtr<JPH::PhysicsSystem, ESPMode::ThreadSafe> World;
 protected:
 	friend class FWorldSimOwner;
@@ -101,6 +107,7 @@ public:
 		}
 		return FoundBodyID;
 	}
+	
 
 	const unsigned int AllocationArenaSize = 32 * 1024 * 1024;
 	TSharedPtr<JPH::TempAllocatorImpl> Allocator;
@@ -395,6 +402,8 @@ public:
 	bool UpdateCharacters(TSharedPtr<TArray<FBPhysicsInput>> Array);			
 
 	
+	void SaveState(JPH::StateRecorder& StateRecorder);
+	void RestoreState(JPH::StateRecorder& StateRecorder);
 private:
 	//don't. not unless you understand deeply. that includes me. yes, I know, future jake, you think you're smart.
 	//maybe. but this was a... decision.

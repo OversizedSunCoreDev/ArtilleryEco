@@ -54,6 +54,85 @@ int32 GetDesiredBarrageJobThreadCount()
 }
 
 using namespace JOLT;
+
+void FBCharacterBase::SaveState(JPH::StateRecorder& inStream) const
+{
+	// InnerStandingShape ideally is just... the same (for now)
+	inStream.Write(mHeightStanding);
+	inStream.Write(mMaxSpeed);
+	inStream.Write(mMaxDash);
+	inStream.Write(mMaxLunge);
+	inStream.Write(mMaxJump);
+	inStream.Write(mDashLinearFriction);
+	inStream.Write(mLungeLinearFriction);
+	inStream.Write(mJumpLinearFriction);
+	inStream.Write(mRadiusStanding);
+	// JPH::CharacterVirtualSettings mCharacterSettings;
+	// JPH::CharacterVirtual::ExtendedUpdateSettings mUpdateSettings;
+	inStream.Write(mThrottleModel);
+	inStream.Write(mDefaultThrottleModel);
+	inStream.Write(mLocomotionUpdate);
+	
+	inStream.Write(mDashUpdate);
+	inStream.Write(mJumpUpdate);
+	inStream.Write(mLungeUpdate);
+	inStream.Write(mForcesUpdate);
+	
+	inStream.Write(mDashFriction);
+	inStream.Write(mLungeFriction);
+	inStream.Write(mJumpFriction);
+	
+	inStream.Write(mGravity);
+	inStream.Write(mCapsuleRotationUpdate);
+	
+	inStream.Write(mCapsuleRotationUpdate);
+	
+	check(mCharacter)
+	mCharacter->SaveState(inStream);
+	// mListener?
+	
+	inStream.Write(mEffectiveVelocity);
+}
+
+void FBCharacterBase::RestoreState(JPH::StateRecorder& inStream)
+{
+	// InnerStandingShape ideally is just... the same (for now)
+	inStream.Read(mHeightStanding);
+	inStream.Read(mMaxSpeed);
+	inStream.Read(mMaxDash);
+	inStream.Read(mMaxLunge);
+	inStream.Read(mMaxJump);
+	inStream.Read(mDashLinearFriction);
+	inStream.Read(mLungeLinearFriction);
+	inStream.Read(mJumpLinearFriction);
+	inStream.Read(mRadiusStanding);
+	// JPH::CharacterVirtualSettings mCharacterSettings;
+	// JPH::CharacterVirtual::ExtendedUpdateSettings mUpdateSettings;
+	inStream.Read(mThrottleModel);
+	inStream.Read(mDefaultThrottleModel);
+	inStream.Read(mLocomotionUpdate);
+	
+	inStream.Read(mDashUpdate);
+	inStream.Read(mJumpUpdate);
+	inStream.Read(mLungeUpdate);
+	inStream.Read(mForcesUpdate);
+	
+	inStream.Read(mDashFriction);
+	inStream.Read(mLungeFriction);
+	inStream.Read(mJumpFriction);
+	
+	inStream.Read(mGravity);
+	inStream.Read(mCapsuleRotationUpdate);
+	
+	inStream.Read(mCapsuleRotationUpdate);
+	
+	check(mCharacter)
+	mCharacter->RestoreState(inStream);
+	// mListener?
+	
+	inStream.Read(mEffectiveVelocity);
+}
+
 //it's going to be quite tempting to make that initexit a const or a reference. don't.
 // ReSharper disable once CppPassValueParameterByConstReference
 FWorldSimOwner::FWorldSimOwner(UBarrageDispatch* Parent, float cDeltaTime, InitExitFunction JobThreadInitializer)
@@ -728,4 +807,32 @@ bool FWorldSimOwner::UpdateCharacters(TSharedPtr<TArray<FBPhysicsInput>> Array)
 		UpdateCharacter(update);
 	}
 	return true;
+}
+
+void FWorldSimOwner::SaveState(JPH::StateRecorder& StateRecorder)
+{
+	if (ensure(physics_system))
+	{
+		physics_system->SaveState(StateRecorder);
+	}
+	
+	//@todo store character state
+	// for (auto& [CharKey, Char] : *CharacterToJoltMapping)
+	// {
+	// 	Char->mCharacter->SaveState(StateRecorder);
+	// }
+}
+
+void FWorldSimOwner::RestoreState(JPH::StateRecorder& StateRecorder)
+{
+	if (ensure(physics_system))
+	{
+		physics_system->RestoreState(StateRecorder);
+	}
+	
+	//@todo restore character state
+	// for (auto& [CharKey, Char] : *CharacterToJoltMapping)
+	// {
+	// 	Char->mCharacter->RestoreState(StateRecorder);
+	// }
 }
