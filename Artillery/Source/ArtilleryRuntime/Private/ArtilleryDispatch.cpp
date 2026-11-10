@@ -23,29 +23,14 @@
 #include "Threads/FArtilleryStateTreesThread.h"
 #include "Threads/FArtilleryTicklitesThread.h"
 
-UArtilleryDispatch::UArtilleryDispatch()
+bool UArtilleryDispatch::RegistrationImplementation()
 {
-	GameplayTagContainerToDataMapping = MakeShareable(new AtomicTagArray());
-	RequestorQueue_Abilities_TripleBuffer = MakeShareable(new BufferedEvents());
-	RequestorQueue_Locomos = MakeShareable(new BufferedMoveEvents());
-	GunToFiringFunctionMapping = MakeShareable(new TMap<FGunKey, FArtilleryFireGunFromDispatch>());
-	AttributeSetToDataMapping = MakeShareable(new AttrCuckoo());
-	IdentSetToDataMapping = MakeShareable(new IdentCuckoo());
-	KeyToControlliteMapping = MakeShareable(new TMap<FSkeletonKey, Machlet>());
-	VectorSetToDataMapping = MakeShareable(new TMap<FSkeletonKey, Attr3MapPtr>());
-	GunByKey = MakeShareable(new TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>());
-	
-	
 #if WITH_EDITOR
 	ArtilleryDebugger = MakeShared<class ArtilleryDebugger>();
 #endif
-}
-
-bool UArtilleryDispatch::RegistrationImplementation()
-{
-	GameplayTagContainerToDataMapping->Init();
+	
+	GameplayTagContainerToDataMapping.Init();
 	UE_LOG(LogTemp, Warning, TEXT("ArtilleryDispatch:Subsystem: Online"));
-	AttributeSetToDataMapping = MakeShareable(new AttrCuckoo());
 	RequestRouter = MakeShareable(new FRequestRouter());
 	TransformUpdateQueue = BarrageDispatch->GameTransformPump;
 	ArtilleryAsyncWorldSim.CablingControlStream = InputStreamECS->getNewStreamConstruct(APlayer::CABLE);
@@ -76,9 +61,14 @@ bool UArtilleryDispatch::RegistrationImplementation()
 
 	//IF YOU REMOVE THIS. EVERYTHING EXPLODE. IN A BAD WAY.
 	//TARRAY IS A VALUE TYPE. SO IS TRIPLEBUFF I THINK.
+	RequestorQueue_Abilities_TripleBuffer = MakeShareable(new BufferedEvents());
 	ArtilleryAsyncWorldSim.RequestorQueue_Abilities_TripleBuffer = RequestorQueue_Abilities_TripleBuffer;
+
+	RequestorQueue_Locomos = MakeShareable(new BufferedMoveEvents());
 	//OH BOY. REFERENCE TIME. GWAHAHAHA.
 	ArtilleryAsyncWorldSim.Locomos_BufferNotThreadSafe = RequestorQueue_Locomos;
+	
+	GunToFiringFunctionMapping = MakeShareable(new TMap<FGunKey, FArtilleryFireGunFromDispatch>());
 	GunToFiringFunctionMapping->Empty();
 	ThreadSetup();
 
@@ -112,16 +102,63 @@ bool UArtilleryDispatch::RegistrationImplementation()
 
 void UArtilleryDispatch::StoreArtilleryState(FArtilleryDataBuffer& State)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(UArtilleryDispatch::StoreArtilleryState)
+	
 	auto& DispatchStateStruct = State.GenericData.Emplace_GetRef(TInstancedStruct<FArtilleryGenericData>::Make<FArtilleryDispatchState>({}));
 	FArtilleryDispatchState& StateStruct = DispatchStateStruct.GetMutable<FArtilleryDispatchState>();
 	
 	
-	StateStruct.GunToFiringFunctionMapping = *GunToFiringFunctionMapping;
-	StateStruct.AttributeSetToDataMapping = *AttributeSetToDataMapping;
-	StateStruct.KeyToControlliteMapping = *KeyToControlliteMapping;
+	StateStruct.AttributeSetToDataMapping.Reserve(AttributeSetToDataMapping.size());
+	AttributeSetToDataMapping.cvisit_all([&](const std::pair<FSkeletonKey, AttrMapPtr>& Pair)
+	{
+		if (ensure(Pair.second))
+		{
+			AttributeMap* NewAttributeMap = new AttributeMap();
+			NewAttributeMap->Reserve(Pair.second->Num());
+			for (auto& [Key, OldPtr] : *Pair.second)
+			{
+				if (OldPtr)
+				{
+							
+					NewAttributeMap->Emplace(Key, MakeShared<FConservedAttributeData>(*OldPtr));
+				}
+				else
+				{
+					NewAttributeMap->Emplace(Key, nullptr);
+				}
+			}
+					
+			StateStruct.AttributeSetToDataMapping.Emplace(Pair.first, MakeShareable(NewAttributeMap));
+		}
+	});
 	
-	StateStruct.IdentSetToDataMapping = *IdentSetToDataMapping;
-	StateStruct.VectorSetToDataMapping = *VectorSetToDataMapping;
+	StateStruct.IdentSetToDataMapping.Reserve(IdentSetToDataMapping.size());
+	IdentSetToDataMapping.cvisit_all([&](const std::pair<FSkeletonKey, IdMapPtr>& Pair)
+	{
+		if (ensure(Pair.second))
+		{
+			IdentityMap* NewIdentityMap = new IdentityMap();
+			NewIdentityMap->Reserve(Pair.second->Num());
+			for (auto& [Key, OldPtr] : *Pair.second)
+			{
+				if (OldPtr)
+				{
+							
+					NewIdentityMap->Emplace(Key, MakeShared<FConservedAttributeKey>(*OldPtr));
+				}
+				else
+				{
+					NewIdentityMap->Emplace(Key, nullptr);
+				}
+			}
+					
+			StateStruct.IdentSetToDataMapping.Emplace(Pair.first, MakeShareable(NewIdentityMap));
+		}
+	});
+	
+	StateStruct.GunToFiringFunctionMapping = *GunToFiringFunctionMapping;
+	StateStruct.KeyToControlliteMapping = KeyToControlliteMapping;
+	StateStruct.VectorSetToDataMapping = VectorSetToDataMapping;
 	StateStruct.PlayersControlStreamMap = PlayersControlStreamMap;
 }
 
@@ -138,12 +175,19 @@ void UArtilleryDispatch::LoadArtilleryState(const FArtilleryDataBuffer& State)
 	const FArtilleryDispatchState* StateStruct = FoundStateStruct->GetPtr<FArtilleryDispatchState>();
 	if (ensure(StateStruct))
 	{
-		*GunToFiringFunctionMapping = StateStruct->GunToFiringFunctionMapping;
-		*AttributeSetToDataMapping = StateStruct->AttributeSetToDataMapping;
-		*KeyToControlliteMapping = StateStruct->KeyToControlliteMapping;
+		for (auto& [Key, Attributes] : StateStruct->AttributeSetToDataMapping)
+		{
+			AttributeSetToDataMapping.emplace(Key, MakeShared<AttributeMap>(*Attributes));
+		}
 		
-		*IdentSetToDataMapping = StateStruct->IdentSetToDataMapping;
-		*VectorSetToDataMapping = StateStruct->VectorSetToDataMapping;
+		for (auto& [Key, Identity] : StateStruct->IdentSetToDataMapping)
+		{
+			IdentSetToDataMapping.emplace(Key, MakeShared<IdentityMap>(*Identity));
+		}
+		
+		*GunToFiringFunctionMapping = StateStruct->GunToFiringFunctionMapping;
+		KeyToControlliteMapping = StateStruct->KeyToControlliteMapping;
+		VectorSetToDataMapping = StateStruct->VectorSetToDataMapping;
 		PlayersControlStreamMap = StateStruct->PlayersControlStreamMap;
 	}
 }
@@ -283,16 +327,27 @@ void UArtilleryDispatch::FinishAndCleanupThreadsAndTicklites()
 	}
 
 	HoldOpen.Reset();
-	GameplayTagContainerToDataMapping->Empty();
-	RequestorQueue_Abilities_TripleBuffer->Reset();
-	RequestorQueue_Locomos->Empty();
-	GunToFiringFunctionMapping->Empty();
-	AttributeSetToDataMapping->clear();
-	IdentSetToDataMapping->clear();
-	GameplayTagContainerToDataMapping->Empty();
-	KeyToControlliteMapping->Empty();
-	VectorSetToDataMapping->Empty();
-	GunByKey->Empty();
+	GameplayTagContainerToDataMapping.Empty();
+	
+	if (RequestorQueue_Abilities_TripleBuffer)
+	{
+		RequestorQueue_Abilities_TripleBuffer->Reset();
+	}
+	if (RequestorQueue_Locomos)
+	{
+		RequestorQueue_Locomos->Empty();
+	}
+	if (GunToFiringFunctionMapping)
+	{
+		GunToFiringFunctionMapping->Empty();
+	}
+	
+	AttributeSetToDataMapping.clear();
+	IdentSetToDataMapping.clear();
+	GameplayTagContainerToDataMapping.Empty();
+	KeyToControlliteMapping.Empty();
+	VectorSetToDataMapping.Empty();
+	GunByKey.Empty();
 }
 
 void UArtilleryDispatch::Initialize(FSubsystemCollectionBase& Collection)
@@ -344,7 +399,7 @@ void UArtilleryDispatch::Deinitialize()
 AttrMapPtr UArtilleryDispatch::GetAttribSetShadowByObjectKey(const FSkeletonKey& Target, ArtilleryTime Now) const
 {
 	AttrMapPtr In;
-	AttributeSetToDataMapping->visit(Target, [&In](auto& a) { In = a.second; });
+	AttributeSetToDataMapping.visit(Target, [&In](auto& a) { In = a.second; });
 	return In ? In : nullptr;
 }
 
@@ -352,13 +407,13 @@ IdMapPtr UArtilleryDispatch::GetIdSetShadowByObjectKey(const FSkeletonKey& Targe
 {
 	IdMapPtr In;
 	//->visit(Key, [&Tags](auto& a) { Tags = a.second; })
-	IdentSetToDataMapping->visit(Target, [&In](auto& a) { In = a.second; });// ->find(Target, In);
+	IdentSetToDataMapping.visit(Target, [&In](auto& a) { In = a.second; });// ->find(Target, In);
 	return In ? In : nullptr;
 }
 
 Attr3MapPtr UArtilleryDispatch::GetVectorSetShadowByObjectKey(const FSkeletonKey& Target, ArtilleryTime Now) const
 {
-	return VectorSetToDataMapping->FindChecked(Target);
+	return VectorSetToDataMapping.FindChecked(Target);
 }
 
 //this approach is risky for determinism, because, again, the thread accumulator map's ordering is random.
@@ -536,7 +591,7 @@ TStatId UArtilleryDispatch::GetStatId() const
 }
 
 // TODO - Rename to ConjureGun, not renaming right now
-FGunKey UArtilleryDispatch::GetGun(const FName& GunDefinitionID, const FSkeletonKey& ProbableOwner) const
+FGunKey UArtilleryDispatch::GetGun(const FName& GunDefinitionID, const FSkeletonKey& ProbableOwner)
 {
 	const UWorld* World = GetWorld();
 	if (World != nullptr)
@@ -548,8 +603,7 @@ FGunKey UArtilleryDispatch::GetGun(const FName& GunDefinitionID, const FSkeleton
 			if (Arsenal && Arsenal->CommonNameToProperNameMapping.Contains(GunDefinitionID))
 			{
 				TSharedPtr<FArtilleryGun> FreshBakedGun = Arsenal->GetNewInstanceUninitialized(GunDefinitionID);
-				TSharedPtr<TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>> HoldOpenGuns = GunByKey;
-				if (FreshBakedGun && HoldOpen)
+				if (FreshBakedGun)
 				{
 					FreshBakedGun->UpdateProbableOwner(ProbableOwner);
 					FreshBakedGun->MyDispatch = UArtilleryDispatch::Get(GetWorld());
@@ -561,7 +615,7 @@ FGunKey UArtilleryDispatch::GetGun(const FName& GunDefinitionID, const FSkeleton
 					FreshBakedGun->Initialize(Key, false);
 					if (FreshBakedGun->ReadyToFire)
 					{
-						HoldOpenGuns->Add(Key, FreshBakedGun);
+						GunByKey.Add(Key, FreshBakedGun);
 						// TODO - add tooling to toggle messages like this as we are starting to see enough of them that it affects framerate
 						// UE_LOG(LogTemp, Warning,
 						// 	   TEXT(
@@ -582,11 +636,11 @@ FGunKey UArtilleryDispatch::GetGun(const FName& GunDefinitionID, const FSkeleton
 }
 
 FGunKey UArtilleryDispatch::RegisterExistingGun(const TSharedPtr<FArtilleryGun>& ToBind,
-                                                const ActorKey& ProbableOwner) const
+                                                const ActorKey& ProbableOwner)
 {
 	//TODO: see if this code path needs to evolve to do more sophisticated management of the gunkey itself
 	ToBind->UpdateProbableOwner(ProbableOwner);
-	GunByKey->Add(ToBind->MyGunKey, ToBind);
+	GunByKey.Add(ToBind->MyGunKey, ToBind);
 	return ToBind->MyGunKey;
 }
 
@@ -594,12 +648,11 @@ bool UArtilleryDispatch::IsGunLive(FSkeletonKey Key)
 {
 	if (__IsWorldRecordFullyReady)
 	{
-		TSharedPtr<TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>> HoldOpenGuns = GunByKey;
-		if ( !this->IsReadyForFinishDestroy() && this->IsInitialized() 
-			&& HoldOpenGuns && HoldOpenGuns.IsValid() && HoldOpenGuns->Num() > 0
-			&& HoldOpenGuns.Get() && IsReady)
+		if ( !IsReadyForFinishDestroy() && IsInitialized() 
+			 && GunByKey.Num() > 0 
+			 && IsReady)
 		{
-			return HoldOpenGuns->IsEmpty() ? false : HoldOpenGuns->Contains(Key);
+			return GunByKey.IsEmpty() ? false : GunByKey.Contains(Key);
 		}
 	}
 	return false;
@@ -622,7 +675,7 @@ bool UArtilleryDispatch::ReleaseGun(const FGunKey& Key)
 	if (__IsWorldRecordFullyReady)
 	{
 		TSharedPtr<FArtilleryGun> tracker = nullptr;
-		if (GunByKey->RemoveAndCopyValue(Key, tracker))
+		if (GunByKey.RemoveAndCopyValue(Key, tracker))
 		{
 			PooledGuns.Add(Key.GunDefinitionID, tracker);
 			return true;
@@ -633,7 +686,7 @@ bool UArtilleryDispatch::ReleaseGun(const FGunKey& Key)
 
 TSharedPtr<FArtilleryGun> UArtilleryDispatch::GetPointerToGun(const FGunKey& GunToGet) const
 {
-	TSharedPtr<FArtilleryGun>* Gun = GunByKey->Find(GunToGet);
+	const TSharedPtr<FArtilleryGun>* Gun = GunByKey.Find(GunToGet);
 	return Gun != nullptr ? *Gun : nullptr;
 }
 
@@ -648,22 +701,20 @@ void UArtilleryDispatch::QueueResim(FGunKey Key, ArtilleryTime Time) const
 AttrMapPtr UArtilleryDispatch::GetAttribMap(const FSkeletonKey Owner) const
 {
 	AttrMapPtr result;
-	return AttributeSetToDataMapping->visit(Owner, [&result](auto& a) { result = a.second; }) ? result : nullptr;
+	return AttributeSetToDataMapping.visit(Owner, [&result](auto& a) { result = a.second; }) ? result : nullptr;
 }
 
 AttrPtr UArtilleryDispatch::AddAttrib(const FSkeletonKey Owner, AttribKey Attrib, float AttribValue)
 {
 	// For now this will overwrite the value of any existing attribute.
-	if (AttributeSetToDataMapping != nullptr)
+
+	AttrMapPtr AttributeMap;
+	if (AttributeSetToDataMapping.visit(Owner, [&AttributeMap](auto& a) { AttributeMap = a.second; }) && AttributeMap != nullptr)
 	{
-		AttrMapPtr AttributeMap;
-		if (AttributeSetToDataMapping->visit(Owner, [&AttributeMap](auto& a) { AttributeMap = a.second; }) && AttributeMap != nullptr)
-		{
-			AttrPtr& NewAttrPtr = AttributeMap->Add(Attrib, MakeShareable(new FConservedAttributeData()));
-			NewAttrPtr->SetBaseValue(AttribValue);
-			NewAttrPtr->SetCurrentValue(AttribValue);
-			return NewAttrPtr;
-		}
+		AttrPtr& NewAttrPtr = AttributeMap->Add(Attrib, MakeShareable(new FConservedAttributeData()));
+		NewAttrPtr->SetBaseValue(AttribValue);
+		NewAttrPtr->SetCurrentValue(AttribValue);
+		return NewAttrPtr;
 	}
 	return nullptr;
 }
@@ -676,14 +727,12 @@ AttrPtr UArtilleryDispatch::AddAttrib(const FSkeletonKey Owner, AttribKey Attrib
 AttrPtr UArtilleryDispatch::GetAttrib(const FSkeletonKey Owner, AttribKey Attrib) const
 {
 	AttrMapPtr AttributeMap;
-	if (AttributeSetToDataMapping != nullptr)
+
+	AttributeSetToDataMapping.visit(Owner, [&AttributeMap](auto& a) { AttributeMap = a.second; });
+	if (AttributeMap != nullptr)
 	{
-		AttributeSetToDataMapping->visit(Owner, [&AttributeMap](auto& a) { AttributeMap = a.second; });
-		if (AttributeMap != nullptr)
-		{
-			TSharedPtr<FConservedAttributeData>* AttributeData = AttributeMap->Find(Attrib);
-			return AttributeData != nullptr ? *AttributeData : nullptr;
-		}
+		TSharedPtr<FConservedAttributeData>* AttributeData = AttributeMap->Find(Attrib);
+		return AttributeData != nullptr ? *AttributeData : nullptr;
 	}
 	return nullptr;
 }
@@ -694,7 +743,7 @@ AttrPtr UArtilleryDispatch::GetAttrib(const FSkeletonKey Owner, AttribKey Attrib
 AttrPtr inline UArtilleryDispatch::GetAttribRequired(const FSkeletonKey& Owner, AttribKey Attrib) const
 {
 	AttrMapPtr AttributeMap;
-	AttributeSetToDataMapping->visit(Owner, [&AttributeMap](auto& a) { AttributeMap = a.second; });
+	AttributeSetToDataMapping.visit(Owner, [&AttributeMap](auto& a) { AttributeMap = a.second; });
 	if (AttributeMap != nullptr)
 	{
 		TSharedPtr<FConservedAttributeData>* AttributeData = AttributeMap->Find(Attrib);
@@ -708,10 +757,10 @@ AttrPtr inline UArtilleryDispatch::GetAttribRequired(const FSkeletonKey& Owner, 
 
 IdentPtr UArtilleryDispatch::GetIdent(const FSkeletonKey Owner, Ident Attrib) const
 {
-	if (IdentSetToDataMapping && Owner != 0)
+	if (Owner != 0)
 	{
 		IdMapPtr In;
-		IdentSetToDataMapping->visit(Owner, [&In](auto& a) { In = a.second; });
+		IdentSetToDataMapping.visit(Owner, [&In](auto& a) { In = a.second; });
 		if (In != nullptr)
 		{
 			IdentPtr* Identity = In.Get()->Find(Attrib);
@@ -721,19 +770,19 @@ IdentPtr UArtilleryDispatch::GetIdent(const FSkeletonKey Owner, Ident Attrib) co
 	return nullptr;
 }
 
-IdentPtr UArtilleryDispatch::GetOrAddIdent(const FSkeletonKey Owner, Ident Attrib) const
+IdentPtr UArtilleryDispatch::GetOrAddIdent(const FSkeletonKey Owner, Ident Attrib)
 {
-	if (IdentSetToDataMapping && Owner != 0)
+	if (Owner != 0)
 	{
 		IdMapPtr In;
-		IdentSetToDataMapping->visit(Owner, [&In](auto& a) { In = a.second; });
+		IdentSetToDataMapping.visit(Owner, [&In](auto& a) { In = a.second; });
 		if (In != nullptr)
 		{
 			IdentPtr* Identity = In.Get()->Find(Attrib);
 			return Identity != nullptr ? *Identity : nullptr;
 		}
 		IdMapPtr NewIDMap = MakeShareable(new IdentityMap());
-		IdentSetToDataMapping->insert_or_assign(Owner, NewIDMap);
+		IdentSetToDataMapping.insert_or_assign(Owner, NewIDMap);
 		return NewIDMap->Add(Attrib);
 	}
 	return nullptr;
@@ -743,10 +792,10 @@ IdentPtr UArtilleryDispatch::GetOrAddIdent(const FSkeletonKey Owner, Ident Attri
 //Necessary, but be like me: demure. looking respectfully. creating a god damn mess.
 IdMapPtr UArtilleryDispatch::GetRelationships(const FSkeletonKey Owner) const
 {
-	if (IdentSetToDataMapping && Owner != 0)
+	if (Owner != 0)
 	{
 		IdMapPtr In;
-		IdentSetToDataMapping->visit(Owner, [&In](auto& a) { In = a.second; });
+		IdentSetToDataMapping.visit(Owner, [&In](auto& a) { In = a.second; });
 		if (In != nullptr)
 		{
 			return In;
@@ -757,7 +806,7 @@ IdMapPtr UArtilleryDispatch::GetRelationships(const FSkeletonKey Owner) const
 
 Attr3Ptr UArtilleryDispatch::GetVecAttr(const FSkeletonKey Owner, Attr3 Attrib) const
 {
-	Attr3MapPtr* IDMap = VectorSetToDataMapping->Find(Owner);
+	const Attr3MapPtr* IDMap = VectorSetToDataMapping.Find(Owner);
 	if (IDMap != nullptr)
 	{
 		Attr3Ptr* Identity = IDMap->Get()->Find(Attrib);
@@ -769,7 +818,6 @@ Attr3Ptr UArtilleryDispatch::GetVecAttr(const FSkeletonKey Owner, Attr3 Attrib) 
 
 UArtilleryDispatch::~UArtilleryDispatch()
 {
-	TSharedPtr<AtomicTagArray> holdopen = GameplayTagContainerToDataMapping;
 	if (std::shared_ptr<WorldRecord> mandius = MyWorldState.lock()) //despair lol
 	{
 		mandius->IsReady = false;
@@ -803,12 +851,12 @@ UArtilleryDispatch::~UArtilleryDispatch()
 	Ticklite_Thread = nullptr;
 }
 
-void UArtilleryDispatch::AddTagToEntity(const FSkeletonKey Owner, const FGameplayTag& TagToAdd) const
+void UArtilleryDispatch::AddTagToEntity(const FSkeletonKey Owner, const FGameplayTag& TagToAdd)
 {
-	GameplayTagContainerToDataMapping->Add(Owner, TagToAdd);
+	GameplayTagContainerToDataMapping.Add(Owner, TagToAdd);
 }
 
-void UArtilleryDispatch::AddTagToEntity(const FSkeletonKey Owner, const FNativeGameplayTag& TagToAdd) const
+void UArtilleryDispatch::AddTagToEntity(const FSkeletonKey Owner, const FNativeGameplayTag& TagToAdd)
 {
 	if (Inventory->SetsByTag.contains(TagToAdd))
 	{
@@ -818,17 +866,17 @@ void UArtilleryDispatch::AddTagToEntity(const FSkeletonKey Owner, const FNativeG
 		LiveSet.Bloomlike.Add(Owner); //we have to add to both or it'll cause false negatives. 
 		LiveSet.Dirtied_AllowsFalseFalses = true;
 	}
-	GameplayTagContainerToDataMapping->Add(Owner, TagToAdd);
+	GameplayTagContainerToDataMapping.Add(Owner, TagToAdd);
 	
 }
 
 
-void UArtilleryDispatch::RemoveTagFromEntity(const FSkeletonKey Owner, const FGameplayTag& TagToRemove) const
+void UArtilleryDispatch::RemoveTagFromEntity(const FSkeletonKey Owner, const FGameplayTag& TagToRemove)
 {
-	GameplayTagContainerToDataMapping->Remove(Owner, TagToRemove);
+	GameplayTagContainerToDataMapping.Remove(Owner, TagToRemove);
 }
 
-void UArtilleryDispatch::RemoveTagFromEntity(const FSkeletonKey Owner, const FNativeGameplayTag& TagToRemove) const
+void UArtilleryDispatch::RemoveTagFromEntity(const FSkeletonKey Owner, const FNativeGameplayTag& TagToRemove)
 {
 	if (Inventory->SetsByTag.contains(TagToRemove))
 	{
@@ -839,66 +887,78 @@ void UArtilleryDispatch::RemoveTagFromEntity(const FSkeletonKey Owner, const FNa
 		//instead, it will be rebuilt eventually. this only causes false positives.
 		LiveSet.Dirtied_AllowsFalseFalses = true;
 	}
-	GameplayTagContainerToDataMapping->Remove(Owner, TagToRemove);
+	GameplayTagContainerToDataMapping.Remove(Owner, TagToRemove);
 }
 
 bool UArtilleryDispatch::DoesEntityHaveTag(const FSkeletonKey Owner, const FGameplayTag& TagToCheck) const
 {
-	return GameplayTagContainerToDataMapping->Find(Owner, TagToCheck);
+	return GameplayTagContainerToDataMapping.Find(Owner, TagToCheck);
 }
 
-void UArtilleryDispatch::Deregister(const FGunKey& Key) const
+void UArtilleryDispatch::Deregister(const FGunKey& Key)
 {
 	if (__IsWorldRecordFullyReady)
 	{
-		TSharedPtr<TMap<FGunKey, FArtilleryFireGunFromDispatch>> holdopen = GunToFiringFunctionMapping;
-		if (holdopen && holdopen.IsValid())
-		{
-			GunToFiringFunctionMapping->Remove(Key);
-			GunByKey->Remove(Key);
-		}
+		GunToFiringFunctionMapping->Remove(Key);
+		GunByKey.Remove(Key);
 		//TODO: add the rest of the wipe here?
 	}
 }
 
-void UArtilleryDispatch::RegisterControllite(const FSkeletonKey& in, Machlet LaputanMachine) const
+void UArtilleryDispatch::RegisterControllite(const FSkeletonKey& in, Machlet LaputanMachine)
 {
 	//for now, you can't remove these. right now, this is ONLY used by the player, but this will proliferate and fuck us
-	KeyToControlliteMapping->Add(in, LaputanMachine); //I spill my drink.
+	KeyToControlliteMapping.Add(in, LaputanMachine); //I spill my drink.
 }
 
-void UArtilleryDispatch::RegisterOrAddAttributes(FSkeletonKey in, AttrMapPtr Attributes)
+void UArtilleryDispatch::RegisterOrAddAttributes(FSkeletonKey in, const TMap<AttribKey, double>& NewAttributes)
 {
 	if (__IsWorldRecordFullyReady)
 	{
-		if (TSharedPtr<AttrCuckoo> hold = AttributeSetToDataMapping)
-		{
-			AttrMapPtr Extant;
-			hold->visit(in, [&Extant](auto& a) { Extant = a.second; });//really should bloody macro this...
-			if (Extant)
-			{
-				if (Attributes)
+		// This appears to return zero if none was found but the docs are... entirely unclear and pretend you can make this a bool which doesn't actually compile! yay
+		auto FoundSize = 
+		AttributeSetToDataMapping.visit(in,
+            [&](std::pair<FSkeletonKey, AttrMapPtr>& Pair)
+            {
+                if (!ensure(Pair.second))
+                {
+                	return;
+                }
+            	
+				for(auto& [Key, Value] : NewAttributes)
 				{
-					for (auto& proposed : *Attributes)
+					//merge them, we must, not merely append.
+					auto possible = Pair.second->Find(Key);
+					if (possible && *possible)
 					{
-						//merge them, we must, not merely append.
-						auto possible = Extant->Find(proposed.Key);
-						if (possible && *possible)
-						{
-							(*possible)->SetCurrentValue(proposed.Value->GetCurrentValue());
-						}
-						else
-						{
-							 Extant->Add(proposed.Key, proposed.Value);
-						}
+						(*possible)->SetCurrentValue(Value);
+					}
+					else
+					{
+						//TODO: swap this to loading values from a data table, and REMOVE this fallback.
+						//If we want defaults, those defaults should ALSO live in a data table, that way when a defaulting bug screws us
+						//maybe we can fix it without going through a full cert using a data only update.
+						auto& NewlyAddedAttribute = Pair.second->Add(Key, MakeShareable(new FConservedAttributeData));
+						NewlyAddedAttribute->SetBaseValue(Value);
+						NewlyAddedAttribute->SetCurrentValue(Value);
 					}
 				}
-			}
-			else
+            });
+		
+		if (!FoundSize)
+		{
+			
+			TSharedRef<AttributeMap> NewAttributeMap = MakeShared<AttributeMap>();
+			for(auto& [Key, Value] : NewAttributes)
 			{
-				hold->insert_or_assign(in, Attributes);
+				//TODO: swap this to loading values from a data table, and REMOVE this fallback.
+				//If we want defaults, those defaults should ALSO live in a data table, that way when a defaulting bug screws us
+				//maybe we can fix it without going through a full cert using a data only update.
+				auto& NewlyAddedAttribute = NewAttributeMap->Add(Key, MakeShareable(new FConservedAttributeData));
+				NewlyAddedAttribute->SetBaseValue(Value);
+				NewlyAddedAttribute->SetCurrentValue(Value);
 			}
-
+			AttributeSetToDataMapping.emplace(in, NewAttributeMap);
 		}
 	}
 }
@@ -908,7 +968,7 @@ void UArtilleryDispatch::RegisterOrAddRelationships(FSkeletonKey in, IdMapPtr Re
 	if (__IsWorldRecordFullyReady && IsReady)
 	{
 		IdMapPtr Extant;
-		IdentSetToDataMapping->visit(in, [&Extant](auto& a) { Extant = a.second; });
+		IdentSetToDataMapping.visit(in, [&Extant](auto& a) { Extant = a.second; });
 		if (!Extant)
 		{
 			//we still perform insert OR assign for a lot of Threading Reasons.
@@ -916,7 +976,7 @@ void UArtilleryDispatch::RegisterOrAddRelationships(FSkeletonKey in, IdMapPtr Re
 			//it shouldn't in any of our existing use cases..
 			//POTENTIAL BUG
 			//TODO: swap to single atomic lambda
-			IdentSetToDataMapping->insert_or_assign(in, Relationships);
+			IdentSetToDataMapping.insert_or_assign(in, Relationships);
 		}
 		else
 		{
@@ -942,7 +1002,7 @@ void UArtilleryDispatch::RegisterOrAddRelationships(FSkeletonKey in, IdMapPtr Re
 
 void UArtilleryDispatch::RegisterOrAddVecAttribs(FSkeletonKey in, Attr3MapPtr Vectors)
 {
-	auto Extant = VectorSetToDataMapping->Find(in);
+	auto Extant = VectorSetToDataMapping.Find(in);
 	if (Extant && *Extant && Vectors)
 	{
 		for (auto& proposed : *Vectors)
@@ -961,33 +1021,31 @@ void UArtilleryDispatch::RegisterOrAddVecAttribs(FSkeletonKey in, Attr3MapPtr Ve
 	}
 	else
 	{
-		VectorSetToDataMapping->Add(in, Vectors);
+		VectorSetToDataMapping.Add(in, Vectors);
 	}
 }
 
 FConservedTags UArtilleryDispatch::RegisterOrAddGameplayTags(FSkeletonKey in, GameplayTagContainerPtrInternal GameplayTags)
 {
-	if (!GameplayTagContainerToDataMapping->SkeletonKeyExists(in))
+	if (!GameplayTagContainerToDataMapping.SkeletonKeyExists(in))
 	{
-		FConservedTags TerrorModuleOnline = GameplayTagContainerToDataMapping->NewTagContainer(in);
-		if (__IsWorldRecordFullyReady && this && GameplayTagContainerToDataMapping && GameplayTagContainerToDataMapping.IsValid() &&
-			GameplayTags)
+		FConservedTags TerrorModuleOnline = GameplayTagContainerToDataMapping.NewTagContainer(in);
+		if (__IsWorldRecordFullyReady && GameplayTags)
 		{
 			for (const FGameplayTag& tag : GameplayTags->GetGameplayTagArray())
 			{
-				GameplayTagContainerToDataMapping->Add(in, tag);
+				GameplayTagContainerToDataMapping.Add(in, tag);
 			}
 		}
 		RequestRouter->TagReferenceModel(in, GetShadowNow(), TerrorModuleOnline);
 		return TerrorModuleOnline; // this is the only good way to get a fast reference.
 	}
-	if (__IsWorldRecordFullyReady && this && GameplayTagContainerToDataMapping && GameplayTagContainerToDataMapping.IsValid() &&
-		GameplayTags)
+	if (__IsWorldRecordFullyReady && GameplayTags)
 	{
-		auto PreviousTerrorModuleAlreadyOnline = GameplayTagContainerToDataMapping->GetReference(in);
+		auto PreviousTerrorModuleAlreadyOnline = GameplayTagContainerToDataMapping.GetReference(in);
 		for (const FGameplayTag& tag : GameplayTags->GetGameplayTagArray())
 		{
-			GameplayTagContainerToDataMapping->Add(in, tag); 
+			GameplayTagContainerToDataMapping.Add(in, tag); 
 		}
 		//This feels overly finicky.
 		return PreviousTerrorModuleAlreadyOnline; // I think this works, because the ref module should be online.
@@ -997,9 +1055,9 @@ FConservedTags UArtilleryDispatch::RegisterOrAddGameplayTags(FSkeletonKey in, Ga
 
 FConservedTags UArtilleryDispatch::GetExistingConservedTags(FSkeletonKey in)
 {
-	if (__IsWorldRecordFullyReady && GameplayTagContainerToDataMapping && GameplayTagContainerToDataMapping.IsValid())
+	if (__IsWorldRecordFullyReady)
 	{
-		return GameplayTagContainerToDataMapping->GetReference(in);
+		return GameplayTagContainerToDataMapping.GetReference(in);
 	}
 	return nullptr;
 }
@@ -1021,47 +1079,38 @@ FConservedTags UArtilleryDispatch::GetOrRegisterConservedTags(FSkeletonKey in, b
 
 void UArtilleryDispatch::DeregisterGameplayTags(FSkeletonKey in)
 {
-	if (__IsWorldRecordFullyReady && IsReady && GameplayTagContainerToDataMapping
-		&& GameplayTagContainerToDataMapping.IsValid()
-		&& GameplayTagContainerToDataMapping.Get()) // note the assign.
+	if (__IsWorldRecordFullyReady && IsReady)
 	{
-		TSharedPtr<AtomicTagArray> GTCHOpen = GameplayTagContainerToDataMapping;
-		if (GTCHOpen && IsReady)
-		{
-			GTCHOpen->Erase(in);
-		}
+		GameplayTagContainerToDataMapping.Erase(in);
 	}
 	RequestRouter->NoTagReferenceModel(in, GetShadowNow());
 }
 
 void UArtilleryDispatch::DeregisterAttributes(FSkeletonKey in)
 {
-	TSharedPtr<AttrCuckoo> hold;
-	if (__IsWorldRecordFullyReady && IsReady && AttributeSetToDataMapping && ((hold = AttributeSetToDataMapping)))
+	if (__IsWorldRecordFullyReady && IsReady)
 	{
-		hold->erase(in);
+		AttributeSetToDataMapping.erase(in);
 	}
 }
 
 void UArtilleryDispatch::DeregisterRelationships(FSkeletonKey in)
 {
-	TSharedPtr<IdentCuckoo> hold;
-	if (__IsWorldRecordFullyReady && IsReady && IdentSetToDataMapping && ((hold = IdentSetToDataMapping)))
+	if (__IsWorldRecordFullyReady && IsReady)
 	{
-		IdentSetToDataMapping->erase(in);
+		IdentSetToDataMapping.erase(in);
 	}
 }
 
 void UArtilleryDispatch::DeregisterVecAttribs(FSkeletonKey in)
 {
-	TSharedPtr<TMap<FSkeletonKey, Attr3MapPtr>> hold;
-	if (__IsWorldRecordFullyReady && VectorSetToDataMapping && ((hold = VectorSetToDataMapping)))
+	if (__IsWorldRecordFullyReady)
 	{
-		VectorSetToDataMapping->Remove(in);
+		VectorSetToDataMapping.Remove(in);
 	}
 }
 
-void UArtilleryDispatch::RunGuns() const
+void UArtilleryDispatch::RunGuns()
 {
 	if (__IsWorldRecordFullyReady && RequestorQueue_Abilities_TripleBuffer && RequestorQueue_Abilities_TripleBuffer->IsDirty())
 	//Sort is not stable. Sortedness appears to be lost for operations I would not expect.
@@ -1074,7 +1123,7 @@ void UArtilleryDispatch::RunGuns() const
 			{
 				TotalFirings += Del->
 					ExecuteIfBound(
-						GunByKey->FindRef(GunToRun.Value.GunKey),
+						GunByKey.FindRef(GunToRun.Value.GunKey),
 						false,
 						GunToRun.Value);
 			}
@@ -1085,29 +1134,27 @@ void UArtilleryDispatch::RunGuns() const
 
 //this needs work and extension.
 //TODO: add smear support.
-void UArtilleryDispatch::RunLocomotions() const
+void UArtilleryDispatch::RunLocomotions()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(UArtilleryDispatch::RunLocomotions)
 
 	if (__IsWorldRecordFullyReady && RequestorQueue_Locomos)
 	{
-		if (KeyToControlliteMapping && KeyToControlliteMapping.IsValid())
+
+		//Sort is not stable. Sortedness appears to be lost for operations I would not expect.
+		for (LocomotionParams& Params : *RequestorQueue_Locomos)
 		{
-			//Sort is not stable. Sortedness appears to be lost for operations I would not expect.
-			for (LocomotionParams& Params : *RequestorQueue_Locomos)
+			if (Params.parent != Params.parent.Invalid())
 			{
-				if (Params.parent != Params.parent.Invalid())
+				IArtilleryControllite** SpanningLinkage = KeyToControlliteMapping.Find(Params.parent);
+				if (SpanningLinkage != nullptr)
 				{
-					IArtilleryControllite** SpanningLinkage = KeyToControlliteMapping->Find(Params.parent);
-					if (SpanningLinkage != nullptr)
-					{
-						(*SpanningLinkage)->ArtilleryTick(Params.previousIndex, Params.currentIndex, false, false);
-						++TotalFirings;
-					}
+					(*SpanningLinkage)->ArtilleryTick(Params.previousIndex, Params.currentIndex, false, false);
+					++TotalFirings;
 				}
 			}
-			RequestorQueue_Locomos->Empty(); // if we can't make 'em, we don't want to toss them yet.
 		}
+		RequestorQueue_Locomos->Empty(); // if we can't make 'em, we don't want to toss them yet.
 	}
 }
 
@@ -1154,8 +1201,8 @@ void UArtilleryDispatch::LoadGunData()
 //unused atm, but will be the way to ask for an eventish or triggered gun to fire, probably.
 void UArtilleryDispatch::QueueFire(FGunKey Key, ArtilleryTime Time)
 {
-	if (__IsWorldRecordFullyReady && ActionsToOrder && ActionsToOrder.IsValid())
+	if (__IsWorldRecordFullyReady)
 	{
-		ActionsToOrder->Enqueue(std::pair(Key, Time));
+		ActionsToOrder.Enqueue(std::pair(Key, Time));
 	}
 }

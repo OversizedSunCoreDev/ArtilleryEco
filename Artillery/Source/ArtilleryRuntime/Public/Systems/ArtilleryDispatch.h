@@ -102,9 +102,9 @@ struct FArtilleryDispatchState : public FArtilleryGenericData
 	GENERATED_BODY()
 
 	TMap<FGunKey, FArtilleryFireGunFromDispatch> GunToFiringFunctionMapping;
-	AttrCuckoo AttributeSetToDataMapping;
+	TArray<TPair<FSkeletonKey, AttrMapPtr>> AttributeSetToDataMapping;
 	TMap<FSkeletonKey, Machlet> KeyToControlliteMapping;
-	IdentCuckoo IdentSetToDataMapping;
+	TArray<TPair<FSkeletonKey, IdMapPtr>> IdentSetToDataMapping;
 	TMap<FSkeletonKey, Attr3MapPtr> VectorSetToDataMapping;
 	TMap<FSkeletonKey, TSharedPtr<ArtilleryControlStream>> PlayersControlStreamMap;
 };
@@ -175,8 +175,6 @@ public:
 	TSharedPtr<ArtilleryDebugger> ArtilleryDebugger;
 #endif
 	
-	UArtilleryDispatch();
-	
 	// dependencies expressed: ALL(transform pillar, cabling, bristlecone, input pillar, barrage) -> this.
 	constexpr static int OrdinateSeqKey = ORDIN::ArtilleryOnline;
 	virtual bool RegistrationImplementation() override;
@@ -227,8 +225,8 @@ public:
 	// Currently called on world end play but in some cases it might need to be even earlier so it's useful to expose
 	void FinishAndCleanupThreadsAndTicklites();
 	
-	TSharedPtr<const AttrCuckoo> GetAttributeSetToDataMapping() { return AttributeSetToDataMapping; }
-	TSharedPtr<const TMap<FSkeletonKey, Attr3MapPtr>> GetVectorSetToDataMapping() { return VectorSetToDataMapping; }
+	const AttrCuckoo& GetAttributeSetToDataMapping() { return AttributeSetToDataMapping; }
+	const TMap<FSkeletonKey, Attr3MapPtr>& GetVectorSetToDataMapping() { return VectorSetToDataMapping; }
 protected:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
@@ -244,28 +242,29 @@ protected:
 	//We can actually map this quite directly.
 	FArtilleryUpdateEnemyControllerSubsystem EnemyUpdateHook;
 	FArtilleryAddEnemyToControllerSubsystem EnemyRegisterHook;
-	TSharedPtr<AttrCuckoo> AttributeSetToDataMapping;
+	AttrCuckoo AttributeSetToDataMapping;
 	//TODO: Figure out how to apply the learnings from the design of the controller with the defaulting.
 	//It'll be necessary, I'm afraid. This can't use raw pointers safely. Likely we can use defaulting + the fblet design.
-	TSharedPtr<TMap<FSkeletonKey, Machlet>> KeyToControlliteMapping;
-	TSharedPtr<IdentCuckoo> IdentSetToDataMapping;
-	TSharedPtr<TMap<FSkeletonKey, Attr3MapPtr>> VectorSetToDataMapping;
+	TMap<FSkeletonKey, Machlet> KeyToControlliteMapping;
+	IdentCuckoo IdentSetToDataMapping;
+	TMap<FSkeletonKey, Attr3MapPtr> VectorSetToDataMapping;
 
 	TMap<FSkeletonKey, TSharedPtr<ArtilleryControlStream>> PlayersControlStreamMap;
 
 	/** skeleton key to map of gameplay tags */
-	TSharedPtr<AtomicTagArray> GameplayTagContainerToDataMapping;
+	AtomicTagArray GameplayTagContainerToDataMapping;
 	
 	TSharedPtr<TransformUpdatesForGameThread> TransformUpdateQueue;
 
-	TSharedPtr<TCircularQueue<TSharedPtr<FBristleconePacketBase>>> ControlQueue;
+	// Unused?
+	// TCircularQueue<TSharedPtr<FBristleconePacketBase>> ControlQueue;
 
 public:
 	virtual void PostInitialize() override;
 	void RunEnemySim(uint64_t CurrentTick) const;
 
 
-	TSharedPtr<const TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>> GetGunByKeyMap() const { return GunByKey; };
+	const TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>& GetGunByKeyMap() const { return GunByKey; };
 protected:
 	//todo: convert conserved attribute to use a timestamp for versioning to create a true temporal shadowstack.
 	AttrMapPtr GetAttribSetShadowByObjectKey(const FSkeletonKey& Target, ArtilleryTime Now) const;
@@ -281,12 +280,12 @@ protected:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 	//you don't wanna look at this.
-	FGunKey GetGun(const FName& GunDefinitionID, const FSkeletonKey& ProbableOwner) const;
+	FGunKey GetGun(const FName& GunDefinitionID, const FSkeletonKey& ProbableOwner);
 	
-	//fully specifying the type is necessary to prevent spurious warnings in some cases.
-	TSharedPtr<TCircularQueue<std::pair<FGunKey, ArtilleryTime>>> ActionsToOrder;
+	// fully specifying the type is necessary to prevent spurious warnings in some cases.
+	TCircularQueue<std::pair<FGunKey, ArtilleryTime>> ActionsToOrder = TCircularQueue<std::pair<FGunKey, ArtilleryTime>>(100);
 	//These two are the backbone of the Artillery gun lifecycle.
-	TSharedPtr< TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>> GunByKey;
+	TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>> GunByKey;
 	TMap<FSkeletonKey, PlayerKey> SkeletonToPlayerKeyMapping;
 	TMultiMap<FName, TSharedPtr<FArtilleryGun>> PooledGuns;
 	
@@ -308,8 +307,8 @@ protected:
 	//the separation of tick and frame is inspired by the Serious Engine and others.
 	//In fact, it's pretty common to this day, with Unity also using a similar model.
 	//However, our particular design is running fast relative to most games except quake.
-	void RunGuns() const;
-	void RunLocomotions() const;
+	void RunGuns();
+	void RunLocomotions();
 	void RunGunFireTimers();
 	void CheckFutures();
 	//The current start of the tick boundary that ticklites should run on. this allows the ticklites
@@ -370,8 +369,8 @@ public:
 		ArtilleryTicklitesWorker_LockstepToWorldSim.RequestAddTicklite(ToAdd, Group);
 	}
 	
-	FGunKey RegisterExistingGun(const TSharedPtr<FArtilleryGun>& toBind, const ActorKey& ProbableOwner) const;
-	void UnregisterExistingGun(FGunKey GunKey) const { GunByKey->Remove(GunKey); }
+	FGunKey RegisterExistingGun(const TSharedPtr<FArtilleryGun>& toBind, const ActorKey& ProbableOwner);
+	void UnregisterExistingGun(FGunKey GunKey) { GunByKey.Remove(GunKey); }
 	bool IsGunLive(FSkeletonKey Key); 
 	bool IsActorTransformAlive(ActorKey Key) const;
 	
@@ -420,7 +419,7 @@ public:
 
 	//TODO: ensure that the use of FSkeletonKey& is safe here.
 	IdentPtr GetIdent(const FSkeletonKey Owner, Ident Attrib) const;
-	IdentPtr GetOrAddIdent(const FSkeletonKey Owner, Ident Attrib) const;
+	IdentPtr GetOrAddIdent(const FSkeletonKey Owner, Ident Attrib);
 	IdMapPtr GetRelationships(const FSkeletonKey Owner) const;
 	Attr3Ptr GetVecAttr(const FSkeletonKey Owner, Attr3 Attrib) const;
 	virtual ~UArtilleryDispatch() override;
@@ -432,13 +431,13 @@ public:
 	* Size: 8
 	* Alignment: 8
 	*/
-	void AddTagToEntity(const FSkeletonKey Owner, const FGameplayTag& TagToAdd) const;
-	void AddTagToEntity(FSkeletonKey Owner, const FNativeGameplayTag& TagToAdd) const;
-	void RemoveTagFromEntity(FSkeletonKey Owner, const FNativeGameplayTag& TagToRemove) const;
-	void RemoveTagFromEntity(const FSkeletonKey Owner, const FGameplayTag& TagToRemove) const;
+	void AddTagToEntity(const FSkeletonKey Owner, const FGameplayTag& TagToAdd);
+	void AddTagToEntity(FSkeletonKey Owner, const FNativeGameplayTag& TagToAdd);
+	void RemoveTagFromEntity(FSkeletonKey Owner, const FNativeGameplayTag& TagToRemove);
+	void RemoveTagFromEntity(const FSkeletonKey Owner, const FGameplayTag& TagToRemove);
 	bool DoesEntityHaveTag(const FSkeletonKey Owner, const FGameplayTag& TagToCheck) const;
 	
-	void RegisterReady(const FGunKey Key, const FArtilleryFireGunFromDispatch& Machine) const
+	void RegisterReady(const FGunKey Key, const FArtilleryFireGunFromDispatch& Machine)
 	{
 		GunToFiringFunctionMapping->Add(Key, Machine);
 	}
@@ -454,11 +453,11 @@ public:
 		EnemyRegisterHook = Register;
 	}
 	
-	void Deregister(const FGunKey& Key) const;
+	void Deregister(const FGunKey& Key);
 
-	void RegisterControllite(const FSkeletonKey& in, Machlet LaputanMachine) const;
+	void RegisterControllite(const FSkeletonKey& in, Machlet LaputanMachine);
 
-	void RegisterOrAddAttributes(FSkeletonKey in, AttrMapPtr Attributes);
+	void RegisterOrAddAttributes(FSkeletonKey in, const TMap<AttribKey, double>& NewAttributes);
 
 	void RegisterOrAddRelationships(FSkeletonKey in, IdMapPtr Relationships);
 

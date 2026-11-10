@@ -153,7 +153,9 @@ void FArtilleryBusyWorker::RunStandardFrameSim(bool& missedPrior, uint64_t& curr
 	Context.PrevInputs = {};
 	Context.Inputs = {};
 
+	//@todo we need this to just call client or server tick I think instead of this weird third case
 	Game->Simulate(Context);
+	Game->IncrementCurrentTick();
 }
 
 void FArtilleryBusyWorker::RunFrameProcessingLoop(bool missedPrior, uint64_t currentIndexCabling, bool burstDropDetected, bool sent, uint32_t LastIncrementWindow, uint32_t lsbTime, const uint32_t SendHertzFactor, const uint32_t Period, const std::chrono::microseconds HalfStep, UArtilleryDispatch* ArtilleryDispatch)

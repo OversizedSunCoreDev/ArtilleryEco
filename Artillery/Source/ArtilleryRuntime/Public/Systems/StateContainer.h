@@ -1,12 +1,9 @@
 #pragma once
 
-#include <Jolt/Jolt.h>
-#include <Jolt/Physics/StateRecorder.h>
-#include <Jolt/Physics/StateRecorderImpl.h>
-#include <unordered_map>
-#include <memory>
+
 
 #include "ArtilleryShell.h"
+#include "BarrageStateRecorderImpl.h"
 #include "SkeletonTypes.h"
 #include "StructUtils/InstancedStruct.h"
 #include "StateContainer.generated.h"
@@ -28,40 +25,14 @@ struct FArtilleryDataBuffer
 {
     GENERATED_BODY()
     
-    //relies on the JPH::StateRecorderImpl operator= added in
-    //RollbackBundle/JoltPatches/StateRecorderImpl.h.patch.
     FArtilleryDataBuffer() = default;
-    FArtilleryDataBuffer(const FArtilleryDataBuffer& Other) noexcept
-        : SequenceNumber(Other.SequenceNumber),
-          bIsValid(Other.bIsValid),
-          bIsVerified(Other.bIsVerified),
-          TimeStamp(Other.TimeStamp),
-          Inputs(Other.Inputs)
-    {
-        PhysicsData.Clear();
-        /* TODO(#3, DEFERRED per JMK 2026-06-25): copy the physics snapshot via Jolt's public
-		   StateRecorderImpl read/restore stream API, NOT operator= (modern Jolt deletes it). Stubbed
-		   to compile while #1/#2 land; PhysicsData is NOT yet copied here. We test both ways later. */
-    }
 
-    FArtilleryDataBuffer& operator=(const FArtilleryDataBuffer& Other) noexcept
-    {
-        if (this != &Other)
-        {
-            SequenceNumber = Other.SequenceNumber;
-            bIsValid = Other.bIsValid;
-            Inputs = Other.Inputs;
-            /* TODO (DEFERRED BY JMK 2026-06-25): 
-             * copy the physics snapshot via Jolt's public
-             * StateRecorderImpl read/restore stream API, NOT operator= (modern Jolt deletes it)
-             * PhysicsData is NOT yet copied here. We test both ways later. 
-             * 
-             */
-            TimeStamp = Other.TimeStamp;
-            bIsVerified = Other.bIsVerified;
-        }
-        return *this;
-    }
+    // Manually clear out containers etc
+    void Reset();
+    
+    // Copy containers into this one from another data buffer
+    void CopyFrom(const FArtilleryDataBuffer& Other);
+    
 
     UPROPERTY()
     uint32 SequenceNumber = 0;
@@ -71,10 +42,10 @@ struct FArtilleryDataBuffer
     bool bIsVerified = false;
     
     ArtilleryTime TimeStamp = 0;
+    
     TMap<PlayerKey, FArtilleryShell> Inputs;
     
-    
-    JPH::StateRecorderImpl PhysicsData;
+    BarrageStateRecorderImpl PhysicsData;
     
     // Allows users to provide their own structs for serializing data in a more unreal-friendly manner
     UPROPERTY()
@@ -97,26 +68,35 @@ public:
     {
 
     };
-    void StoreTick(uint32 FrameNumber, const FArtilleryDataBuffer& Data, bool bIsVerified = false)
+    FArtilleryDataBuffer& PrepareStoredTickAndGetRef(uint32 FrameNumber, bool bIsVerified = false)
     {
+        TRACE_CPUPROFILER_EVENT_SCOPE(FArtilleryGameSim::PrepareStoredTickAndGetRef)
+
         if (FrameNumber >= OldestSequence + BufferSize) {
             OldestSequence = FrameNumber - BufferSize + 1;
         }
 
         uint32 Index = FrameNumber % BufferSize;
-        Ticks[Index] = Data;
-        Ticks[Index].SequenceNumber = FrameNumber;
-        Ticks[Index].bIsValid = true;
-        Ticks[Index].bIsVerified = bIsVerified;
+        
+        FArtilleryDataBuffer& ReturnedRef = Ticks[Index];
+        // Reset this container so we don't use stale info
+        ReturnedRef.Reset();
+        
+        ReturnedRef.SequenceNumber = FrameNumber;
+        ReturnedRef.bIsValid = true;
+        ReturnedRef.bIsVerified = bIsVerified;
         SequenceRange = FMath::Max(SequenceRange, FrameNumber - OldestSequence + 1);
 
         if (bIsVerified)
         {
-            VerifiedTick = Ticks[Index];
+            TRACE_CPUPROFILER_EVENT_SCOPE(Copy verified)
+            VerifiedTick.CopyFrom(Ticks[Index]);
             LastVerifiedTick = FrameNumber;
         }
         //do not auto-promote the first frame stored; "verified" means the server said so or we've fallen out of recovery window,
         //and until that happens RollbackToVerified should no-op.
+        
+        return ReturnedRef;
     }
 
     FArtilleryDataBuffer* GetTick(uint32 TickNumber)

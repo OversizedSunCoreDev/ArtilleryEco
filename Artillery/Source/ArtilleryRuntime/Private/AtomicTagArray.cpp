@@ -64,7 +64,7 @@ uint32_t AtomicTagArray::KeyToHash(FSkeletonKey Top)
 	return HashCombineFast(TypeInfo, KeyInstance);
 }
 
-bool AtomicTagArray::Find(FSkeletonKey Top, FGameplayTag Bot)
+bool AtomicTagArray::Find(FSkeletonKey Top, FGameplayTag Bot) const
 {
 	uint32_t Key = KeyToHash(Top);
 	TSharedPtr<Entities> HOpen = FastEntities;

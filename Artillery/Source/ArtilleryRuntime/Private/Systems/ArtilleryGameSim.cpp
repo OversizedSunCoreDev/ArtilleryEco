@@ -72,21 +72,10 @@ void FArtilleryGameSim::OnFrameUpdate()
 		// Receive net updates and detect misspredictions, rollback and resimulate if necessary
 		InputManager->ParseAuthorityData();
 
-		// Check if forced rollback is enabled
-		if (CVarForceRollbackEnabled.GetValueOnAnyThread() > 0 && CurrentSequence > MaxRollbacks)
-		{
-			if (CurrentSequence - LastMispredictionSequence > 2)
-			{
-				bIsRolling = true;
-				uint32 MispredFrame = FMath::Max<uint32>((CurrentSequence - MaxRollbacks + 1), 1);
-				RollbackAndResimulate(MispredFrame, false);
-				bIsRolling = false;
-			}
-		}
-		else
-		{
-			ProcessAuthorityData();
-		}
+		
+		
+		ProcessAuthorityData();
+
 	}
 
 	if (!bRunning || bIsRolling)
@@ -246,6 +235,25 @@ void FArtilleryGameSim::UpdateInputDriven(FArtillerySimContext& Context)
 void FArtilleryGameSim::Simulate(FArtillerySimContext& Context)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FArtilleryGameSim::Simulate)
+	
+	//@todo this should cancel other rollbacks... ideally done in ONE place
+	// This was just the most straightforward place to slam it in for now as I call simulated directly currently
+	if (!bIsRolling)
+	{
+		// Check if forced rollback is enabled
+		if (CVarForceRollbackEnabled.GetValueOnAnyThread() > 0 && Context.Tick > MaxRollbacks)
+		{
+			if (Context.Tick - LastMispredictionSequence > 2)
+			{
+				bIsRolling = true;
+				uint32 MispredFrame = FMath::Max<uint32>((Context.Tick - MaxRollbacks + 1), 1);
+				RollbackAndResimulate(MispredFrame, false);
+				bIsRolling = false;
+			}
+		}
+	}
+
+
 
 	RunEventsRequiringVerifiedTicks(Context);
 	
@@ -282,22 +290,21 @@ void FArtilleryGameSim::Simulate(FArtillerySimContext& Context)
 		}
 	}
 
-	TSharedPtr<TMap<FBarrageKey, TSharedPtr<FBCharacterBase>>> HoldOpenCharacters = PhysicsManager->JoltGameSim->CharacterToJoltMapping;
-	if(HoldOpenCharacters)
-	{
-		// ReSharper disable once CppTemplateArgumentsCanBeDeduced - disabled to clear warning that causes compiler error if "fixed"
-		for (const TPair<FBarrageKey, TSharedPtr<FBCharacterBase>>& CharacterKeyAndBase : *HoldOpenCharacters)
-		{
-			if (CharacterKeyAndBase.Value.Get()->mCharacter)
-			{
-				UE_LOG(LogTemp, Warning, TEXT("Position After simulation %u, pos: %s"), Context.Tick, *CoordinateUtils::FromJoltCoordinates(CharacterKeyAndBase.Value.Get()->mCharacter->GetPosition()).ToString());
-				break;
-			}
-		}
-	}
+	// TSharedPtr<TMap<FBarrageKey, TSharedPtr<FBCharacterBase>>> HoldOpenCharacters = PhysicsManager->JoltGameSim->CharacterToJoltMapping;
+	// if(HoldOpenCharacters)
+	// {
+	// 	// ReSharper disable once CppTemplateArgumentsCanBeDeduced - disabled to clear warning that causes compiler error if "fixed"
+	// 	for (const TPair<FBarrageKey, TSharedPtr<FBCharacterBase>>& CharacterKeyAndBase : *HoldOpenCharacters)
+	// 	{
+	// 		if (CharacterKeyAndBase.Value.Get()->mCharacter)
+	// 		{
+	// 			UE_LOG(LogTemp, Warning, TEXT("Position After simulation %u, pos: %s"), Context.Tick, *CoordinateUtils::FromJoltCoordinates(CharacterKeyAndBase.Value.Get()->mCharacter->GetPosition()).ToString());
+	// 			break;
+	// 		}
+	// 	}
+	// }
 	
-	FArtilleryDataBuffer Data;
-	Data.SequenceNumber = Context.Tick;
+	FArtilleryDataBuffer& Data = StateManager->PrepareStoredTickAndGetRef(Context.Tick, Context.bIsVerified);
 	Data.Inputs = Context.Inputs;
 	Data.bIsValid = true;
 	Data.TimeStamp = TickliteNow;
@@ -317,16 +324,21 @@ void FArtilleryGameSim::Simulate(FArtillerySimContext& Context)
 	}
 }
 
-void FArtilleryGameSim::StoreState(FArtillerySimContext& Context, FArtilleryDataBuffer Data)
+void FArtilleryGameSim::IncrementCurrentTick()
 {
+	++CurrentSequence;
+}
+
+void FArtilleryGameSim::StoreState(FArtillerySimContext& Context, FArtilleryDataBuffer& Data)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(FArtilleryGameSim::StoreState)
+
 	PhysicsManager->SaveState(Data.PhysicsData);
 	
 	if (UArtilleryDispatch* Dispatch = ArtilleryDispatch.Get())
 	{
 		Dispatch->StoreArtilleryState(Data);
 	}
-	
-	StateManager->StoreTick(Context.Tick, Data, Context.bIsVerified);
 }
 
 bool FArtilleryGameSim::RollbackToState(FArtilleryDataBuffer& RollbackData)
@@ -474,7 +486,7 @@ void FArtilleryGameSim::ServerTick()
 	Context.Inputs = Inputs;
 	Simulate(Context);
 	// SendInputsToClients removed (Phase-1): the Longboy reflector relays; we only send ours.
-	++CurrentSequence;
+	IncrementCurrentTick();
 }
 
 void FArtilleryGameSim::ClientTick()
@@ -502,7 +514,7 @@ void FArtilleryGameSim::ClientTick()
 	Simulate(Context);
 
 	InputManager->SendInputsToServer(GetLastVerifiedSequence(), CurrentSequence, Inputs);
-	++CurrentSequence;
+	IncrementCurrentTick();
 
 	bIsRolling = false;
 }
@@ -605,6 +617,7 @@ void FArtilleryGameSim::ProcessAuthorityData()
 	uint32 MispredFrame = FindEarliestMisprediction(LastVerified + 1, ServerFrame, AuthMap);
 	if (MispredFrame != MAX_uint32)
 	{
+		//@todo this should cancel other forced rollbacks... ideally done in ONE place
 		RollbackAndResimulate(MispredFrame);
 	}
 }
@@ -681,7 +694,7 @@ void FArtilleryGameSim::ProcessRequestRouterBusyWorkerThread(const uint32 SeqNum
 				case ArtilleryRequestType::FireAGun:
 				// Guns fired from the artillery thread is brand new, this mapping mighg not mean as much now
 				{
-					TSharedPtr<FArtilleryGun> GunHoldOpen = MyDispatch->GunByKey->FindRef(Request.Gun);
+					TSharedPtr<FArtilleryGun> GunHoldOpen = MyDispatch->GunByKey.FindRef(Request.Gun);
 					TDelegate<void(TSharedPtr<FArtilleryGun>, bool, EventBufferInfo)>* FireFunction =
 						MyDispatch->GunToFiringFunctionMapping->Find(Request.Gun);
 
@@ -724,7 +737,6 @@ void FArtilleryGameSim::ProcessRequestRouterBusyWorkerThread(const uint32 SeqNum
 						{
 							TSharedPtr<FConservedAttributeKey> PowerWordGun = MakeShareable(
 								new FConservedAttributeKey);
-							PowerWordGun->SetBaseValue(BANG);
 							PowerWordGun->SetCurrentValue(BANG);
 							WordsOfPower.Get()->Add(Request.Relationship, PowerWordGun);
 						}
@@ -739,7 +751,6 @@ void FArtilleryGameSim::ProcessRequestRouterBusyWorkerThread(const uint32 SeqNum
 						TSharedPtr<FConservedAttributeKey> PowerWordGun = MakeShareable(
 							new FConservedAttributeKey);
 						RelationshipMap->Add(Request.Relationship, PowerWordGun);
-						PowerWordGun->SetBaseValue(BANG);
 						PowerWordGun->SetCurrentValue(BANG);
 						MyDispatch->RegisterOrAddRelationships(Request.SourceOrSelf, RelationshipMap);
 					}

@@ -44,7 +44,12 @@ public:
 	void RunEventsRequiringVerifiedTicks(FArtillerySimContext& Context);
 	void UpdateInputDriven(FArtillerySimContext& Context);
 	void Simulate(FArtillerySimContext& Context);
-	void StoreState(FArtillerySimContext& Context, FArtilleryDataBuffer Data);
+	
+	// Should ideally just be part of Simulate or callers but I needed an external call in the sim thread...
+	void IncrementCurrentTick();
+	
+	// Writes state into an existing data usually made in StateManager->PrepareStoredTickAndGetRef
+	void StoreState(FArtillerySimContext& Context, FArtilleryDataBuffer& Data);
 	bool RollbackToState(FArtilleryDataBuffer& RollbackData);
 
 	void RollbackAndResimulate(uint32 FromFrame, bool bUseAuthorityIfAvailable = true);

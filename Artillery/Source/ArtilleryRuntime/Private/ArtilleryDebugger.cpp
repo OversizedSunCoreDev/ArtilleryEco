@@ -4,6 +4,7 @@
 #include "ArtilleryGameSim.h"
 #include "FArtilleryGun.h"
 #include "imgui.h"
+#include "implot.h"
 
 static TAutoConsoleVariable<bool> CVarEnableImGuiArtilleryOverview(
 	TEXT("imgui.Enable.Artillery.Overview"),
@@ -82,10 +83,11 @@ void ArtilleryDebugger::CaptureInputDebugData()
 
             if (stream->highestInput > 0)
             {
-                auto LastInput = stream->peek(stream->highestInput - 1);
+	            std::optional<FArtilleryShell> LastInput = stream->peek(stream->highestInput - 1);
                 if (LastInput.has_value())
                 {
-                    StreamData.LastRawInput = FString::Printf(TEXT("0x%016llX"), LastInput->MyInputActions);
+                    StreamData.LastRawInputAsString = FString::Printf(TEXT("0x%016llX"), LastInput->MyInputActions);
+                	StreamData.LastRawInputPacketValue = LastInput->MyInputActions;
                 }
             }
         }
@@ -96,7 +98,8 @@ void ArtilleryDebugger::CaptureInputDebugData()
             StreamData.PendingInputs      = 0;
             StreamData.ProcessedThisTick  = 0;
             StreamData.MissedInputs       = 0;
-            StreamData.LastRawInput       = TEXT("N/A");
+            StreamData.LastRawInputAsString       = TEXT("N/A");
+        	StreamData.LastRawInputPacketValue = 0;
         }
 
         InputStreamDebugData.Add(StreamData);
@@ -192,21 +195,21 @@ void ArtilleryDebugger::DrawImGuiOverview()
 				GameSim->RollbackAndResimulate(RollbackTo);
 			}	
 		}
-		
-		
-		TSharedPtr<const AttrCuckoo> AttributeMapping = DispatchOwnerPtr->GetAttributeSetToDataMapping();
 
-		TSharedPtr<const TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>> GunsByKey = DispatchOwnerPtr->GetGunByKeyMap();
-		
-		TSharedPtr<const TMap<FSkeletonKey, Attr3MapPtr>> VectorMapping = DispatchOwnerPtr->GetVectorSetToDataMapping();
+
+		const AttrCuckoo& AttributeMapping = DispatchOwnerPtr->GetAttributeSetToDataMapping();
+
+		const TMap<FSkeletonKey, TSharedPtr<FArtilleryGun>>& GunsByKey = DispatchOwnerPtr->GetGunByKeyMap();
+
+		const TMap<FSkeletonKey, Attr3MapPtr>& VectorMapping = DispatchOwnerPtr->GetVectorSetToDataMapping();
 
 		
 		// @todo this might miss things that don't have float atributes?
 		int32 IncrementingIndex = 0;
-		AttributeMapping->visit_all([&](auto& AttribeMapElem)
+		AttributeMapping.cvisit_all([&](const auto& AttribeMapElem)
 		{
 			FSkeletonKey Key = AttribeMapElem.first;
-			AttrMapPtr Attribute = AttribeMapElem.second;
+			const AttrMapPtr& Attribute = AttribeMapElem.second;
 			IncrementingIndex++;
 			ImGui::PushID(IncrementingIndex);
 			ON_SCOPE_EXIT
@@ -223,7 +226,7 @@ void ArtilleryDebugger::DrawImGuiOverview()
 			case SKELLY::SFIX_GunOrAbilityInstance:
 			case SKELLY::SFIX_GunOrAbilityPrototypeKey:
 			{
-				auto FoundGunPtr = GunsByKey->Find(Key);
+				const TSharedPtr<FArtilleryGun>* FoundGunPtr = GunsByKey.Find(Key);
 				if (*FoundGunPtr)
 				{
 					auto& GunName = (*FoundGunPtr)->MyGunKey.GunDefinitionID;
@@ -277,7 +280,7 @@ void ArtilleryDebugger::DrawImGuiOverview()
 						ImGui::Text("%f", AttributeData->GetCurrentValue());
 					}
 
-					const TSharedPtr<TMap<E_VectorAttrib, TSharedPtr<FConservedVector>>>* VectorAttributes = VectorMapping->Find(Key);
+					const TSharedPtr<TMap<E_VectorAttrib, TSharedPtr<FConservedVector>>>* VectorAttributes = VectorMapping.Find(Key);
 					
 					if (VectorAttributes && *VectorAttributes)
 					{
@@ -316,42 +319,156 @@ void ArtilleryDebugger::DrawImGuiInputDebug()
 	static bool bShowWindow = true;
 	ImGui::SetNextWindowSize(ImVec2(700, 500), ImGuiCond_FirstUseEver);
 
-	ImGui::Begin("Mismatch List");
+	ImGui::Begin("Input Debug");
 
-	if (MismatchHistory.Num() == 0)
+	ImGuiTreeNodeFlags TreeFlags = ImGuiTreeNodeFlags_DefaultOpen;
+	if (ImGui::TreeNodeEx("Input Overview", TreeFlags))
 	{
-		ImGui::Text("No mismatches recorded.");
-	}
-	else
-	{
-		// Only display the last x mismatch events (adjust x as needed)
-		static const int32 NumEventsToDisplay = 10;
-		int32 StartIndex = FMath::Max(0, MismatchHistory.Num() - NumEventsToDisplay);
-
-		// Iterate in reverse order (latest events first)
-		for (int32 EventIndex = MismatchHistory.Num() - 1; EventIndex >= StartIndex; --EventIndex)
+		
+		for (int32 i = 0; i < InputStreamDebugData.Num(); ++i)
 		{
-			const FInputMismatchEvent& Event = MismatchHistory[EventIndex];
-			ImGui::Text("Event #%d at %.2f sec", EventIndex, Event.TimeSeconds);
 
-			// For each player in this event, print each field mismatch
-			for (const FPlayerInputCompare& PlayerCompare : Event.MismatchedPlayers)
+			const FInputStreamDebugData& Data = InputStreamDebugData[i];
+			
+			ImGui::Text("Player key: %s", *FAnsiString(StaticEnum<E_PlayerKEY>()->GetNameStringByValue((int64)Data.PlayerID)));
+		
+			// This is mainly to prevent leaking the include here as otherwise yeah it would be easier to just use the real type 
+			FArtilleryShell Shell = FArtilleryShell{.MyInputActions = Data.LastRawInputPacketValue};
+
+			ImGui::PushID(i);
+			
+			// Represent it as a bitset instead of a decimal to be nice (Yeah it's a nasty std include... oh well)
+			std::bitset<64> AsBitset = (Data.LastRawInputPacketValue);
+			ImGui::Text("Input Debug %s", AsBitset.to_string().c_str());
+			
+			const float LeftX = Shell.GetStickLeftX();
+			const float LeftY = Shell.GetStickLeftY();
+			const float RightX = Shell.GetStickRightX();
+			const float RightY = Shell.GetStickRightY();
+			ImGui::Text("LeftX: %f", LeftX);
+		
+			ImGui::ProgressBar((LeftX + 1.0f) * .5f );
+			ImGui::ProgressBar((RightX+ 1.0f) * .5f);
+
+			float YValues[2] = {LeftY, RightY}; 
+			ImGui::PlotHistogram("Y Left/Right", YValues, 2, 0, NULL, -1.0f, 1.0f, ImVec2(0, 20.f));
+		
+			ImGui::TextUnformatted("Buttons:");
+		
+			// index is 0 - 19
+			for (int32 buttonIndex = 0; buttonIndex < 19; ++buttonIndex)
 			{
-				for (const FRawInputValue& Field : PlayerCompare.InputValues)
+				ImGui::SameLine();
+				bool Value = Shell.GetInputActionByIndex(buttonIndex);
+				if (Value)
 				{
-					// Only show entries that don't match
-					if (!Field.IsMatch)
+					// Green
+					ImGui::TextColored(ImColor{ 0.0f, 0.50f, 0.0f, 1.0f }, "O");
+				}
+				else
+				{
+					// Red
+					ImGui::TextColored(ImColor { 1.0f, 0.0f, 0.0f, 1.0f }, "O");
+				}
+			}
+			
+			
+			if (Data.PlayerID == E_PlayerKEY::CABLE)
+			{
+				static bool bCompareWithBaseline = false;
+				ImGui::Checkbox("Compare with baseline engine", &bCompareWithBaseline);
+				if (bCompareWithBaseline)
+				{
+					ImGui::TextDisabled("(Note that this is very oversimplified and a better tool would use actual realtime timestamps intead of just using the most recent element)");
+					APlayerController* LocalPC = GEngine->GetFirstLocalPlayerController(DispatchOwner->GetWorld());
+					if (LocalPC)
 					{
-						ImGui::Text("Player %d | %s: Client = %s, Server = %s",
-									static_cast<int>(PlayerCompare.PlayerID),
-									TCHAR_TO_UTF8(*Field.InputName),
-									TCHAR_TO_UTF8(*Field.ClientValue),
-									TCHAR_TO_UTF8(*Field.ServerValue));
+						float EngineX, EngineY;
+						LocalPC->GetInputMouseDelta(EngineX,EngineY);
+						ImGui::Text("Mouse X: %f", EngineX);
+						ImGui::ProgressBar(FMath::Abs(EngineX) * .25f);
+						ImGui::Text("Mouse Y: %f", EngineY);
+						ImGui::ProgressBar(FMath::Abs(EngineY) * .25f);
+						
+						constexpr int32 HistogramNum = 128;
+						static float HistogramEngineMouseX[HistogramNum];
+						static float HistogramCablingMouseX[HistogramNum];
+
+						// Record when right click is held
+						if (Shell.GetInputActionByIndex(Intents::LTriggerIndex))
+						{
+							static int32 HistogramIndex = 0;
+							{
+								HistogramEngineMouseX[HistogramIndex] = EngineX;
+							}
+							{
+								HistogramCablingMouseX[HistogramIndex] = Shell.GetStickRightX();
+							}
+							
+							HistogramIndex++;
+							HistogramIndex %= HistogramNum;
+						}
+						
+						if (ImPlot::BeginPlot("Line Plots")) {
+							ImPlot::SetupAxes("time","value");
+							ImPlot::SetNextMarkerStyle(ImPlotMarker_Cross);
+							ImPlot::PlotLine("Engine", HistogramEngineMouseX, HistogramNum, 1000);
+							ImPlot::SetNextMarkerStyle(ImPlotMarker_Cross);
+							ImPlot::PlotLine("Cabling", HistogramCablingMouseX, HistogramNum, 1000);
+							ImPlot::EndPlot();
+						}
 					}
 				}
 			}
-			ImGui::Separator();
+
+		
+		
+			ImGui::PopID();
 		}
+		
+		ImGui::TreePop();
+	}
+
+	if (ImGui::TreeNodeEx("Mismatch List", TreeFlags))
+	{
+		if (MismatchHistory.Num() == 0)
+		{
+			ImGui::Text("No mismatches recorded.");
+		}
+		else
+		{
+			// Only display the last x mismatch events (adjust x as needed)
+			static const int32 NumEventsToDisplay = 10;
+			int32 StartIndex = FMath::Max(0, MismatchHistory.Num() - NumEventsToDisplay);
+
+			// Iterate in reverse order (latest events first)
+			for (int32 EventIndex = MismatchHistory.Num() - 1; EventIndex >= StartIndex; --EventIndex)
+			{
+				const FInputMismatchEvent& Event = MismatchHistory[EventIndex];
+				ImGui::Text("Event #%d at %.2f sec", EventIndex, Event.TimeSeconds);
+
+				// For each player in this event, print each field mismatch
+				for (const FPlayerInputCompare& PlayerCompare : Event.MismatchedPlayers)
+				{
+					for (const FRawInputValue& Field : PlayerCompare.InputValues)
+					{
+						// Only show entries that don't match
+						if (!Field.IsMatch)
+						{
+							ImGui::Text("Player %d | %s: Client = %s, Server = %s",
+							            static_cast<int>(PlayerCompare.PlayerID),
+							            TCHAR_TO_UTF8(*Field.InputName),
+							            TCHAR_TO_UTF8(*Field.ClientValue),
+							            TCHAR_TO_UTF8(*Field.ServerValue));
+						}
+					}
+				}
+				
+				ImGui::Separator();
+			}
+		}
+		
+		ImGui::TreePop();
 	}
 
 	ImGui::End();
@@ -383,7 +500,7 @@ void ArtilleryDebugger::CompareRawInputs()
         }
 
         bool bHighestMatch = (LocalEntry.HighestInput == ServerEntryPtr->HighestInput);
-        bool bRawInputMatch = (LocalEntry.LastRawInput == ServerEntryPtr->LastRawInput);
+        bool bRawInputMatch = (LocalEntry.LastRawInputAsString == ServerEntryPtr->LastRawInputAsString);
         bool bSequenceMatches = bHighestMatch && bRawInputMatch;
 
         if (!bSequenceMatches)
@@ -405,8 +522,8 @@ void ArtilleryDebugger::CompareRawInputs()
                 FRawInputValue Value;
                 Value.SequenceNumber = 0;
                 Value.InputName      = TEXT("LastRawInput");
-                Value.ClientValue    = LocalEntry.LastRawInput;
-                Value.ServerValue    = ServerEntryPtr->LastRawInput;
+                Value.ClientValue    = LocalEntry.LastRawInputAsString;
+                Value.ServerValue    = ServerEntryPtr->LastRawInputAsString;
                 Value.IsMatch        = bRawInputMatch;
                 PlayerCompare.InputValues.Add(Value);
             }

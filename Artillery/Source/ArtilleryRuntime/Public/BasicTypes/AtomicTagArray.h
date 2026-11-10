@@ -39,7 +39,7 @@ public:
 	//lifecycle management for the FConservedTags pointers is out of scope for this class
 	//and is instead managed in the client and arbiter, ArtilleryDispatch. I cannot stress this _enough_. Do not try to "fix" this.
 	static uint32_t KeyToHash(FSkeletonKey Top);
-	bool Find(FSkeletonKey Top, FGameplayTag Bot);
+	bool Find(FSkeletonKey Top, FGameplayTag Bot) const;
 	bool Remove(FSkeletonKey Top, FGameplayTag Bot);
 	bool SkeletonKeyExists(FSkeletonKey Top);
 	FConservedTags GetReference(FSkeletonKey Top);
